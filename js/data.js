@@ -3,7 +3,8 @@
 
   const START = "2026-12-07";
   const LAST = "2027-04-02";
-  const KEY = "bunkmaster.v1";
+  const KEY = "letsbunk:v2";
+  const LEGACY_KEYS = ["bunkmaster.v1", "letsbunk.v1"];
 
   // Non-lecture days from the term calendar (red cells in Dec, blackened cells + IA/exam days in Jan-Apr).
   const OFF_R = [
@@ -70,7 +71,7 @@
     }
   };
 
-  const DATA = { START, LAST, KEY, OFF_R, SAT, DIVS };
+  const DATA = { START, LAST, KEY, LEGACY_KEYS, OFF_R, SAT, DIVS };
   if (typeof module === "object" && module.exports) {
     module.exports = DATA;
   } else {

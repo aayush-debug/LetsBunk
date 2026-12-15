@@ -1,11 +1,26 @@
 "use strict";
 
 const assert = require("assert").strict;
+const fs = require("fs");
+const path = require("path");
 const DATA = require("../js/data.js");
 const LOGIC = require("../js/logic.js");
 
 const { START, LAST, DIVS } = DATA;
-const { addDays, nowInfo, blocksOn, ended, stats, pastDays, dayColor, migrateMarks, migrateState } = LOGIC;
+const {
+  addDays,
+  nowInfo,
+  blocksOn,
+  ended,
+  computeSubjectMetrics,
+  stats,
+  overallStats,
+  verdict,
+  pastDays,
+  dayColor,
+  migrateMarks,
+  migrateState
+} = LOGIC;
 
 let passed = 0;
 
@@ -94,27 +109,38 @@ test("every batch has exactly one OS Lab, DAA Lab, WP Lab and AM-IV Tuts block p
   }
 });
 
-test("Saturday 1/3 vs 2/4 pattern and Placement Activity exclusion", () => {
-  // 2026-12-12 is 2nd Saturday (SAT24); 2026-12-19 is 3rd Saturday (SAT13); 2027-01-02 is 1st Saturday (SAT13)
-  assert.deepEqual(
-    blocksOn("A", "A1", "2026-12-12").map(b => [b.sub, b.count]),
-    [["Placement Activity", false], ["CGVR", true], ["WP", true]]
-  );
-  assert.deepEqual(
-    blocksOn("A", "A1", "2026-12-19").map(b => [b.sub, b.count]),
-    [["Placement Activity", false], ["OS", true], ["DAA", true]]
-  );
-  assert.deepEqual(
-    blocksOn("B", "B1", "2027-01-02").map(b => [b.sub, b.count]),
-    [["Placement Activity", false], ["DAA", true], ["OS", true]]
-  );
-  assert.deepEqual(
-    blocksOn("C", "C2", "2026-12-12").map(b => [b.sub, b.count]),
-    [["Placement Activity", false], ["WP", true], ["CGVR", true]]
-  );
+test("Saturday 1/3 vs 2/4 pattern and Placement Activity total is 8 for every division and batch", () => {
+  const expectedDates = [
+    "2026-12-12",
+    "2026-12-19",
+    "2027-01-02",
+    "2027-01-09",
+    "2027-02-13",
+    "2027-02-20",
+    "2027-02-27",
+    "2027-03-13"
+  ];
 
-  const s = stats("B", "B1", {}, "2026-12-06", 0);
-  assert.equal("Placement Activity" in s, false, "Placement Activity must not appear in stats");
+  // 2026-12-12 is 2nd Saturday (SAT24); 2026-12-19 is 3rd Saturday (SAT13); 2027-01-02 is 1st Saturday (SAT13)
+  assert.deepEqual(blocksOn("A", "A1", "2026-12-12").map(b => b.sub), ["Placement Activity", "CGVR", "WP"]);
+  assert.deepEqual(blocksOn("A", "A1", "2026-12-19").map(b => b.sub), ["Placement Activity", "OS", "DAA"]);
+  assert.deepEqual(blocksOn("B", "B1", "2027-01-02").map(b => b.sub), ["Placement Activity", "DAA", "OS"]);
+  assert.deepEqual(blocksOn("C", "C2", "2026-12-12").map(b => b.sub), ["Placement Activity", "WP", "CGVR"]);
+
+  for (const [div, info] of Object.entries(DIVS)) {
+    for (const batch of info.batches) {
+      const dates = [];
+      for (let d = START; d <= LAST; d = addDays(d, 1)) {
+        for (const b of blocksOn(div, batch, d)) {
+          if (b.sub === "Placement Activity") dates.push(d);
+        }
+      }
+      assert.deepEqual(dates, expectedDates, `${div}/${batch} Placement Activity dates mismatch`);
+      const s = stats(div, batch, {}, "2026-12-06", 0);
+      assert.equal(s["Placement Activity"].total, 8, `${div}/${batch} Placement Activity total should be 8`);
+      assert.equal(s["Placement Activity"].max, 2, `${div}/${batch} Placement Activity max misses should be 2`);
+    }
+  }
 });
 
 test("a mass bunk reduces the subject total and updates max misses", () => {
@@ -129,13 +155,13 @@ test("a mass bunk reduces the subject total and updates max misses", () => {
 
   assert.equal(after["OS Lab"].total, before["OS Lab"].total - 2);
   assert.equal(after["OS Lab"].mass, 2);
-  assert.equal(after["OS Lab"].done, 0);
+  assert.equal(after["OS Lab"].held, 0);
   assert.equal(after["OS Lab"].miss, 0);
   assert.equal(after["OS Lab"].max, Math.floor(after["OS Lab"].total / 4));
 
   assert.equal(after.DAA.total, before.DAA.total - 1);
   assert.equal(after.DAA.mass, 1);
-  assert.equal(after.DAA.done, 0);
+  assert.equal(after.DAA.held, 0);
   assert.equal(after.DAA.miss, 0);
   assert.equal(after.DAA.max, Math.floor(after.DAA.total / 4));
 });
@@ -145,43 +171,104 @@ test("an unmarked past lecture counts as missed until marked", () => {
   // 11-12 PFM (s+h = 12 <= 12) has ended -> past and unmarked -> missed.
   // 12-13 CGVR (s+h = 13 > 12) has not ended -> future -> not missed.
   const midDay = stats("A", "A1", {}, "2026-12-07", 12);
-  assert.equal(midDay.PFM.done, 1);
+  assert.equal(midDay.PFM.held, 1);
   assert.equal(midDay.PFM.miss, 1);
   assert.equal(midDay.PFM.unm, 1);
   assert.equal(midDay.PFM.att, 0);
   assert.equal(midDay.PFM.pct, 0);
-  assert.equal(midDay.PFM.left, midDay.PFM.max - 1);
+  assert.equal(midDay.PFM.below75, true);
+  assert.equal(midDay.PFM.recover, 3);
 
-  assert.equal(midDay.CGVR.done, 0);
+  assert.equal(midDay.CGVR.held, 0);
   assert.equal(midDay.CGVR.miss, 0);
   assert.equal(midDay.CGVR.unm, 0);
   assert.equal(midDay.CGVR.pct, null);
-  assert.equal(midDay.CGVR.left, midDay.CGVR.max);
+  assert.deepEqual(verdict(midDay.CGVR, 1, false), { label: "No data yet", tone: "neutral", hasVerdict: false });
 
   // Marking PFM as Present flips it from missed/unmarked to attended.
   const marked = stats("A", "A1", { "A|A1|2026-12-07|11": "P" }, "2026-12-07", 12);
-  assert.equal(marked.PFM.done, 1);
+  assert.equal(marked.PFM.held, 1);
   assert.equal(marked.PFM.att, 1);
   assert.equal(marked.PFM.miss, 0);
   assert.equal(marked.PFM.unm, 0);
   assert.equal(marked.PFM.pct, 100);
-  assert.equal(marked.PFM.left, marked.PFM.max);
+  assert.equal(marked.PFM.below75, false);
 
   // Next day morning (2026-12-08 09:00): all of 2026-12-07's 5 lecture hours for A1 count as missed if unmarked.
   const nextDay = stats("A", "A1", {}, "2026-12-08", 9);
-  const totalUnmarked = Object.values(nextDay).reduce((sum, s) => sum + s.unm, 0);
-  const totalMissed = Object.values(nextDay).reduce((sum, s) => sum + s.miss, 0);
-  assert.equal(totalUnmarked, 5);
-  assert.equal(totalMissed, 5);
+  const ov = overallStats(nextDay);
+  assert.equal(ov.unm, 5);
+  assert.equal(ov.miss, 5);
+  assert.equal(ov.below75, true);
 });
 
-test("75% threshold formula floor(total / 4) and bunks left", () => {
+test("bunk judgement math: att=16 held=25, exact 75%, integer comparison, and att=26 held=31", () => {
+  // att=16, held=25 (64%): below75 is true, recover is 11, verdict is "Not safe to bunk"
+  const s64 = computeSubjectMetrics({ sub: "OS", total: 45, att: 16, held: 25, miss: 9, unm: 0, mass: 0 });
+  assert.equal(s64.below75, true);
+  assert.equal(s64.recover, 11);
+  assert.equal(verdict(s64, 1, false).label, "Not safe to bunk");
+  assert.equal(verdict(s64, 1, false).tone, "bad");
+
+  // 74.6% (att=50, held=67) rounds to 75% but integer check 4*50=200 < 3*67=201 catches below75
+  const s746 = computeSubjectMetrics({ sub: "OS", total: 100, att: 50, held: 67, miss: 17, unm: 0, mass: 0 });
+  assert.equal(s746.pct, 75);
+  assert.equal(s746.below75, true);
+  assert.equal(s746.recover, 1);
+  assert.equal(verdict(s746, 1, false).label, "Not safe to bunk");
+
+  // att=3, held=4 (exactly 75%): bunksLeft is 0, so "Not safe to bunk" for h=1
+  const s75 = computeSubjectMetrics({ sub: "WP", total: 33, att: 3, held: 4, miss: 1, unm: 0, mass: 0 });
+  assert.equal(s75.below75, false);
+  assert.equal(s75.immediateBunks, 0);
+  assert.equal(s75.bunksLeft, 0);
+  assert.equal(verdict(s75, 1, false).label, "Not safe to bunk");
+
+  // att=26, held=31 with a large semester budget: bunksLeft is 3; h=1 neutral tag, h=2 "Risky"
+  const s84 = computeSubjectMetrics({ sub: "DAA", total: 60, att: 26, held: 31, miss: 5, unm: 0, mass: 0 });
+  assert.equal(s84.immediateBunks, 3);
+  assert.equal(s84.semesterBunks, 10);
+  assert.equal(s84.bunksLeft, 3);
+
+  const v1 = verdict(s84, 1, false);
+  assert.equal(v1.label, "Above 75%, about 3 bunks left");
+  assert.equal(v1.tone, "neutral");
+
+  const v2 = verdict(s84, 2, false);
+  assert.equal(v2.label, "Risky");
+  assert.equal(v2.tone, "warn");
+});
+
+test("a subject at 90% still shows Not safe to bunk if overall attendance is below 75%", () => {
+  // Simulate B1 up to 2027-01-09: mark all CGVR lectures Present (100% / >=90%) while leaving other subjects absent/unmarked
+  const marks = {};
+  for (let d = START; d <= "2027-01-09"; d = addDays(d, 1)) {
+    for (const b of blocksOn("B", "B1", d)) {
+      const val = b.sub === "CGVR" ? "P" : "A";
+      for (const id of b.ids) marks[id] = val;
+    }
+  }
+  const S = stats("B", "B1", marks, "2027-01-09", 18);
+  const ov = overallStats(S);
+  assert.equal(ov.below75, true);
+  assert.equal(ov.skip, 0);
+  assert.ok(S.CGVR.pct >= 90, `Expected CGVR >= 90%, got ${S.CGVR.pct}`);
+  assert.equal(S.CGVR.below75, false);
+  assert.ok(S.CGVR.bunksLeft >= 1);
+  assert.deepEqual(verdict(S.CGVR, 1, ov.below75), {
+    label: "Not safe to bunk",
+    tone: "bad",
+    hasVerdict: true
+  });
+});
+
+test("75% threshold formula floor(total / 4) across subjects", () => {
   for (const [div, info] of Object.entries(DIVS)) {
     for (const batch of info.batches) {
       const s = stats(div, batch, {}, "2026-12-06", 0);
       for (const subj of Object.values(s)) {
         assert.equal(subj.max, Math.floor(subj.total / 4));
-        assert.equal(subj.left, subj.max - subj.miss);
+        assert.equal(subj.semesterBunks, subj.max - subj.miss);
       }
     }
   }
@@ -248,7 +335,7 @@ test("6 AM day boundary rule at 5:59 AM and 6:00 AM on the same date", () => {
   assert.equal(dec9Blocks.some(b => ended(b, beforeSix.today, beforeSix.nowH)), false);
 
   const statsBeforeSix = stats("A", "A1", {}, beforeSix.today, beforeSix.nowH);
-  const doneBeforeSix = Object.values(statsBeforeSix).reduce((sum, s) => sum + s.done, 0);
+  const doneBeforeSix = Object.values(statsBeforeSix).reduce((sum, s) => sum + s.held, 0);
   // 2026-12-07 (5h) + 2026-12-08 (6h) = 11h finished; none of 2026-12-09 counted yet.
   assert.equal(doneBeforeSix, 11);
 
@@ -259,7 +346,7 @@ test("6 AM day boundary rule at 5:59 AM and 6:00 AM on the same date", () => {
   assert.equal(dec9Blocks.some(b => ended(b, atSix.today, atSix.nowH)), false);
 
   const statsAtSix = stats("A", "A1", {}, atSix.today, atSix.nowH);
-  const doneAtSix = Object.values(statsAtSix).reduce((sum, s) => sum + s.done, 0);
+  const doneAtSix = Object.values(statsAtSix).reduce((sum, s) => sum + s.held, 0);
   assert.equal(doneAtSix, 11);
 
   // Later on 2026-12-09 at 12:00 PM: only the 11-12 AM-IV lecture has ended and becomes markable.
@@ -279,7 +366,7 @@ test("dayColor classifies green, orange, red, neutral, mass bunk, and holidays",
   // Neutral: nothing marked yet
   assert.deepEqual(dayColor("B", "B1", date, {}), { color: "neutral", symbol: "", reason: null });
 
-  // Green: every counted lecture attended
+  // Green: every lecture attended
   const allPresent = {
     "B|B1|2026-12-07|10": "P",
     "B|B1|2026-12-07|11": "P",
@@ -298,7 +385,7 @@ test("dayColor classifies green, orange, red, neutral, mass bunk, and holidays",
   const halfDay = { ...allPresent, "B|B1|2026-12-07|16": "A" };
   assert.deepEqual(dayColor("B", "B1", date, halfDay), { color: "orange", symbol: "◐", reason: null });
 
-  // Red: every counted lecture missed
+  // Red: every lecture missed
   const allAbsent = {
     "B|B1|2026-12-07|10": "A",
     "B|B1|2026-12-07|11": "A",
@@ -309,7 +396,7 @@ test("dayColor classifies green, orange, red, neutral, mass bunk, and holidays",
   };
   assert.deepEqual(dayColor("B", "B1", date, allAbsent), { color: "red", symbol: "✕", reason: null });
 
-  // Mass bunk day: every counted lecture mass-bunked
+  // Mass bunk day: every lecture mass-bunked
   const allMass = {
     "B|B1|2026-12-07|10": "M",
     "B|B1|2026-12-07|11": "M",
@@ -320,17 +407,39 @@ test("dayColor classifies green, orange, red, neutral, mass bunk, and holidays",
   };
   assert.deepEqual(dayColor("B", "B1", date, allMass), { color: "mass", symbol: "MB", reason: null });
 
-  // Saturday with Placement Activity unmarked: only counts lectures that count (11:00 and 12:00)
-  const satAllMass = { "B|B1|2026-12-12|11": "M", "B|B1|2026-12-12|12": "M" };
+  // Saturday: Placement Activity (10:00) is counted along with 11:00 and 12:00
+  const satAllMass = { "B|B1|2026-12-12|10": "M", "B|B1|2026-12-12|11": "M", "B|B1|2026-12-12|12": "M" };
   assert.deepEqual(dayColor("B", "B1", "2026-12-12", satAllMass), { color: "mass", symbol: "MB", reason: null });
-  const satAllPresent = { "B|B1|2026-12-12|11": "P", "B|B1|2026-12-12|12": "P" };
+  const satAllPresent = { "B|B1|2026-12-12|10": "P", "B|B1|2026-12-12|11": "P", "B|B1|2026-12-12|12": "P" };
   assert.deepEqual(dayColor("B", "B1", "2026-12-12", satAllPresent), { color: "green", symbol: "✓", reason: null });
+  const satPartial = { "B|B1|2026-12-12|11": "P", "B|B1|2026-12-12|12": "P" };
+  assert.deepEqual(dayColor("B", "B1", "2026-12-12", satPartial), { color: "orange", symbol: "◐", reason: null });
 
   // Holidays, Sundays, outside term
   assert.deepEqual(dayColor("B", "B1", "2026-12-25", {}), { color: "off", symbol: "", reason: "Christmas and winter break" });
   assert.deepEqual(dayColor("B", "B1", "2027-01-26", {}), { color: "off", symbol: "", reason: "Republic Day" });
   assert.deepEqual(dayColor("B", "B1", "2026-12-13", {}), { color: "off", symbol: "", reason: "Sunday" });
   assert.deepEqual(dayColor("B", "B1", "2026-12-04", {}), { color: "off", symbol: "", reason: "Outside term" });
+});
+
+test("positive bunk guarantee phrasing appears nowhere in the codebase", () => {
+  const root = path.resolve(__dirname, "..");
+  const files = [
+    "index.html",
+    "README.md",
+    "vercel.json",
+    "favicon.svg",
+    "css/style.css",
+    "js/data.js",
+    "js/logic.js",
+    "js/app.js",
+    "tests/logic.test.js"
+  ];
+  const pattern = new RegExp("(?<!not\\s)" + "safe\\s+to\\s+bunk", "i");
+  for (const rel of files) {
+    const text = fs.readFileSync(path.join(root, rel), "utf8");
+    assert.equal(pattern.test(text), false, `Found disallowed positive bunk label in ${rel}`);
+  }
 });
 
 console.log(`All ${passed} tests passed.`);

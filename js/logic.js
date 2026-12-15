@@ -6,6 +6,7 @@
     : root.LetsBunkData;
 
   const { START, LAST, OFF_R, DIVS } = DATA;
+  const VALID_MONTHS = ["2026-12", "2027-01", "2027-02", "2027-03", "2027-04"];
 
   const pad = n => String(n).padStart(2, "0");
   const D = s => new Date(s + "T00:00:00Z");
@@ -63,7 +64,6 @@
         h,
         sub,
         fac,
-        count: sub !== "Placement Activity",
         ids: Array.from({ length: h }, (_, i) => div + "|" + batch + "|" + date + "|" + (s + i))
       };
     });
@@ -79,6 +79,30 @@
     return !!mk(marks, b) || ended(b, today, nowH);
   }
 
+  function computeSubjectMetrics(s) {
+    const held = s.held;
+    const att = s.att;
+    const below75 = held > 0 && 4 * att < 3 * held;
+    const recover = Math.max(0, 3 * held - 4 * att);
+    const immediateBunks = held > 0 ? Math.max(0, Math.floor((4 * att - 3 * held) / 3)) : 0;
+    const max = Math.floor(s.total / 4);
+    const semesterBunks = Math.max(0, max - s.miss);
+    const bunksLeft = Math.min(immediateBunks, semesterBunks);
+    const pct = held ? Math.round((100 * att) / held) : null;
+    return {
+      ...s,
+      done: held,
+      max,
+      below75,
+      recover,
+      immediateBunks,
+      semesterBunks,
+      bunksLeft,
+      left: semesterBunks,
+      pct
+    };
+  }
+
   // Per-subject numbers. Each hour = 1 lecture, labs = 2. Mass-bunked lectures are dropped from the total.
   // Unmarked past lectures count as missed until the student marks them.
   function stats(div, batch, marks, today, nowH) {
@@ -91,8 +115,7 @@
     const S = {};
     for (let d = START; d <= LAST; d = addDays(d, 1)) {
       for (const b of blocksOn(div, batch, d)) {
-        if (!b.count) continue;
-        const s = (S[b.sub] ??= { sub: b.sub, total: 0, att: 0, miss: 0, unm: 0, mass: 0, done: 0 });
+        const s = (S[b.sub] ??= { sub: b.sub, total: 0, att: 0, miss: 0, unm: 0, mass: 0, held: 0 });
         const m = mk(mMap, b);
         if (m === "M") {
           s.mass += b.h;
@@ -100,7 +123,7 @@
         }
         s.total += b.h;
         if (past(b, mMap, today, nowH)) {
-          s.done += b.h;
+          s.held += b.h;
           if (m === "P") {
             s.att += b.h;
           } else {
@@ -110,12 +133,36 @@
         }
       }
     }
-    for (const s of Object.values(S)) {
-      s.max = Math.floor(s.total / 4);
-      s.left = s.max - s.miss;
-      s.pct = s.done ? Math.round((100 * s.att) / s.done) : null;
+    for (const [sub, raw] of Object.entries(S)) {
+      S[sub] = computeSubjectMetrics(raw);
     }
     return S;
+  }
+
+  function overallStats(S) {
+    const list = Object.values(S || {});
+    const att = list.reduce((a, s) => a + s.att, 0);
+    const held = list.reduce((a, s) => a + s.held, 0);
+    const miss = list.reduce((a, s) => a + s.miss, 0);
+    const unm = list.reduce((a, s) => a + s.unm, 0);
+    const mass = list.reduce((a, s) => a + s.mass, 0);
+    const below75 = held > 0 && 4 * att < 3 * held;
+    const pct = held ? Math.round((100 * att) / held) : null;
+    const skip = below75 ? 0 : list.reduce((a, s) => a + s.bunksLeft, 0);
+    return { att, held, done: held, miss, unm, mass, below75, pct, skip };
+  }
+
+  function verdict(subj, h, overallBelow75) {
+    if (!subj || !subj.held) {
+      return { label: "No data yet", tone: "neutral", hasVerdict: false };
+    }
+    if (overallBelow75 || subj.below75 || subj.bunksLeft < h) {
+      return { label: "Not safe to bunk", tone: "bad", hasVerdict: true };
+    }
+    if (subj.bunksLeft - h < 2) {
+      return { label: "Risky", tone: "warn", hasVerdict: true };
+    }
+    return { label: `Above 75%, about ${subj.bunksLeft} bunks left`, tone: "neutral", hasVerdict: true };
   }
 
   function pastDays(div, batch, today, asc) {
@@ -134,18 +181,13 @@
       return { color: "off", symbol: "", reason };
     }
 
-    const counted = blocks.filter(b => b.count);
-    if (!counted.length) {
-      return { color: "off", symbol: "", reason: "No counted lectures" };
-    }
-
     const mMap = marks || {};
     let active = 0;
     let att = 0;
     let miss = 0;
     let mass = 0;
 
-    for (const b of counted) {
+    for (const b of blocks) {
       const m = mk(mMap, b);
       if (m === "M") {
         mass += b.h;
@@ -171,19 +213,41 @@
     return { color: "orange", symbol: "◐", reason: null };
   }
 
+  function emptyState() {
+    return {
+      v: 2,
+      division: null,
+      batch: null,
+      marks: {},
+      welcomeDismissed: false,
+      calMonth: null,
+      savedAt: 0
+    };
+  }
+
   function migrateMarks(marks) {
     const out = {};
-    if (!marks || typeof marks !== "object") return out;
-    // Copy new-format keys first so they take precedence over any stale legacy duplicate.
+    if (!marks || typeof marks !== "object" || Array.isArray(marks)) return out;
+    // Copy valid 4-part keys first so they take precedence over stale legacy keys.
     for (const [k, v] of Object.entries(marks)) {
-      if (k.split("|").length !== 3) out[k] = v;
+      if (v !== "P" && v !== "A" && v !== "M") continue;
+      const parts = k.split("|");
+      if (parts.length === 4) {
+        const [div, batch, date, hour] = parts;
+        if (DIVS[div] && DIVS[div].batches.includes(batch) && /^\d{4}-\d{2}-\d{2}$/.test(date) && /^\d+$/.test(hour)) {
+          out[k] = v;
+        }
+      }
     }
     for (const [k, v] of Object.entries(marks)) {
+      if (v !== "P" && v !== "A" && v !== "M") continue;
       const parts = k.split("|");
       if (parts.length !== 3) continue;
-      const batch = parts[0];
+      const [batch, date, hour] = parts;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d+$/.test(hour)) continue;
       const guess = batch && batch[0];
       const div = DIVS[guess] && DIVS[guess].batches.includes(batch) ? guess : "B";
+      if (!DIVS[div].batches.includes(batch)) continue;
       const nk = div + "|" + k;
       if (!(nk in out)) out[nk] = v;
     }
@@ -191,25 +255,158 @@
   }
 
   function migrateState(raw) {
-    const st = { div: null, batch: null, marks: {}, welcomeDismissed: false };
-    if (!raw || typeof raw !== "object") return st;
-    if (typeof raw.div === "string" && DIVS[raw.div]) st.div = raw.div;
+    const st = emptyState();
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return st;
+
+    const rawDiv = typeof raw.division === "string" ? raw.division : (typeof raw.div === "string" ? raw.div : null);
+    if (rawDiv && DIVS[rawDiv]) st.division = rawDiv;
     if (typeof raw.batch === "string") st.batch = raw.batch;
     if (typeof raw.welcomeDismissed === "boolean") st.welcomeDismissed = raw.welcomeDismissed;
+
+    const rawMonth = typeof raw.calMonth === "string" ? raw.calMonth : (typeof raw.month === "string" ? raw.month : null);
+    if (rawMonth && VALID_MONTHS.includes(rawMonth)) st.calMonth = rawMonth;
+
+    if (typeof raw.savedAt === "number" && Number.isFinite(raw.savedAt) && raw.savedAt >= 0) {
+      st.savedAt = raw.savedAt;
+    } else if (typeof raw.savedAt === "string") {
+      const parsedTs = Date.parse(raw.savedAt);
+      if (Number.isFinite(parsedTs) && parsedTs >= 0) st.savedAt = parsedTs;
+    }
+
     st.marks = migrateMarks(raw.marks);
 
     // Infer division for v1 state where only batch (e.g. "B1") was saved.
-    if (!st.div && st.batch) {
+    if (!st.division && st.batch) {
       const guess = st.batch[0];
       if (DIVS[guess] && DIVS[guess].batches.includes(st.batch)) {
-        st.div = guess;
+        st.division = guess;
       } else {
         st.batch = null;
       }
-    } else if (st.div && st.batch && !DIVS[st.div].batches.includes(st.batch)) {
+    } else if (st.division && st.batch && !DIVS[st.division].batches.includes(st.batch)) {
       st.batch = null;
     }
     return st;
+  }
+
+  function isPlainObject(x) {
+    return !!x && typeof x === "object" && !Array.isArray(x);
+  }
+
+  function serializeState(state) {
+    const clean = migrateState(state);
+    return JSON.stringify({
+      v: 2,
+      division: clean.division,
+      batch: clean.batch,
+      marks: clean.marks,
+      welcomeDismissed: clean.welcomeDismissed,
+      calMonth: clean.calMonth,
+      savedAt: clean.savedAt
+    });
+  }
+
+  function parseState(rawText) {
+    if (typeof rawText !== "string" || !rawText.trim()) {
+      return { ok: false, error: "empty", raw: rawText };
+    }
+    let raw;
+    try {
+      raw = JSON.parse(rawText);
+    } catch (e) {
+      return { ok: false, error: "invalid_json", raw: rawText };
+    }
+    if (!isPlainObject(raw)) {
+      return { ok: false, error: "invalid_shape", raw: rawText };
+    }
+    const looksLikeState = raw.v === 2 || "division" in raw || "div" in raw || "batch" in raw || "marks" in raw;
+    if (!looksLikeState) {
+      return { ok: false, error: "unrecognized_format", raw: rawText };
+    }
+    if ("marks" in raw && raw.marks != null && !isPlainObject(raw.marks)) {
+      return { ok: false, error: "invalid_marks", raw: rawText };
+    }
+    const rawDiv = raw.division !== undefined ? raw.division : raw.div;
+    if (rawDiv != null && (typeof rawDiv !== "string" || !DIVS[rawDiv])) {
+      return { ok: false, error: "invalid_division", raw: rawText };
+    }
+    const clean = migrateState(raw);
+    if (raw.batch != null && clean.batch == null) {
+      return { ok: false, error: "invalid_batch", raw: rawText };
+    }
+    return { ok: true, state: clean };
+  }
+
+  function mergeBySavedAt(a, b) {
+    const sa = isPlainObject(a) ? migrateState(a) : null;
+    const sb = isPlainObject(b) ? migrateState(b) : null;
+    if (!sa && !sb) return null;
+    if (!sa) return sb;
+    if (!sb) return sa;
+    if (sa.savedAt !== sb.savedAt) {
+      return sa.savedAt > sb.savedAt ? sa : sb;
+    }
+    const score = s => Object.keys(s.marks).length * 10 + (s.division && s.batch ? 2 : 0) + (s.welcomeDismissed ? 1 : 0);
+    return score(sb) > score(sa) ? sb : sa;
+  }
+
+  function migrateLegacyEntries(entries) {
+    let best = null;
+    for (const rawText of entries || []) {
+      if (typeof rawText !== "string" || !rawText.trim()) continue;
+      const parsed = parseState(rawText);
+      if (!parsed.ok) continue;
+      best = mergeBySavedAt(best, parsed.state);
+    }
+    return best;
+  }
+
+  function toBase64Url(str) {
+    if (typeof Buffer === "function") {
+      return Buffer.from(str, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    }
+    const bytes = new TextEncoder().encode(str);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function fromBase64Url(b64) {
+    const norm = b64.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = norm + "=".repeat((4 - (norm.length % 4)) % 4);
+    if (typeof Buffer === "function") {
+      return Buffer.from(padded, "base64").toString("utf8");
+    }
+    const bin = atob(padded);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+
+  function encodeBackup(state) {
+    return "LB2:" + toBase64Url(serializeState(state));
+  }
+
+  function decodeBackup(input) {
+    if (typeof input !== "string" || !input.trim()) {
+      return { ok: false, error: "empty" };
+    }
+    const trimmed = input.trim();
+    let jsonText = trimmed;
+    if (trimmed.indexOf("LB2:") === 0) {
+      try {
+        jsonText = fromBase64Url(trimmed.slice(4).replace(/\s+/g, ""));
+      } catch (e) {
+        return { ok: false, error: "invalid_code" };
+      }
+    }
+    const parsed = parseState(jsonText);
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    return {
+      ok: true,
+      state: parsed.state,
+      markCount: Object.keys(parsed.state.marks).length
+    };
   }
 
   const LOGIC = {
@@ -222,11 +419,21 @@
     mk,
     ended,
     past,
+    computeSubjectMetrics,
     stats,
+    overallStats,
+    verdict,
     pastDays,
     dayColor,
+    emptyState,
     migrateMarks,
-    migrateState
+    migrateState,
+    serializeState,
+    parseState,
+    mergeBySavedAt,
+    migrateLegacyEntries,
+    encodeBackup,
+    decodeBackup
   };
 
   if (typeof module === "object" && module.exports) {
