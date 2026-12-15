@@ -4,190 +4,62 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>LetsBunk</title>
-<meta name="theme-color" content="#eef1f6" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0e121c" media="(prefers-color-scheme: dark)">
-<meta name="color-scheme" content="light dark">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="LetsBunk">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon-192.png">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
-<style>
-:root{--bg:#eef1f6;--card:#fff;--tx:#161c2b;--mut:#5d6679;--bd:#d9dee9;--ok:#177a45;--warn:#a86400;--bad:#c0262d;--ac:#1d3fbf}
-@media(prefers-color-scheme:dark){:root{--bg:#0e121c;--card:#171c29;--tx:#e8ecf5;--mut:#98a1b5;--bd:#2a3144;--ok:#4cc486;--warn:#e6b04f;--bad:#f27d83;--ac:#8fa8ff}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:env(safe-area-inset-top,0) env(safe-area-inset-right,0) 0 env(safe-area-inset-left,0);-webkit-tap-highlight-color:transparent;touch-action:manipulation}
-#app{max-width:640px;margin:0 auto;padding:14px 14px calc(84px + env(safe-area-inset-bottom,0px))}
-header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:10px}
-h1{font-size:22px;margin:0;letter-spacing:-.02em}
-h2{margin:.3em 0}
-h3{font-size:14px;margin:20px 0 6px;font-weight:650}
-a{color:var(--ac)}
-.mut{color:var(--mut);font-size:13px}
-.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px 12px;margin:6px 0}
-.row{display:flex;justify-content:space-between;gap:8px;align-items:center}
-.tag{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--bd);color:var(--mut);white-space:nowrap}
-.tag.ok{color:var(--ok);border-color:var(--ok)}
-.tag.warn{color:var(--warn);border-color:var(--warn)}
-.tag.bad{color:var(--bad);border-color:var(--bad)}
-.seg{display:flex;gap:6px;margin:8px 0}
-.seg button,.all{flex:1;min-height:44px;padding:9px 6px;border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:8px;font:inherit;cursor:pointer}
-.seg button.on{background:var(--ac);color:var(--bg);border-color:var(--ac)}
-.all{width:100%;margin-top:6px}
-.note{background:var(--card);border-left:3px solid var(--warn);padding:8px 10px;border-radius:6px;font-size:13px}
-html{-webkit-text-size-adjust:100%}
-nav.tabs{position:fixed;left:0;right:0;bottom:0;margin:0 auto;max-width:640px;display:flex;background:var(--card);border-top:1px solid var(--bd);padding:6px max(8px,env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) max(8px,env(safe-area-inset-left,0px))}
-nav.tabs button{flex:1;min-height:48px;border:0;background:none;color:var(--mut);font:inherit;border-radius:10px;cursor:pointer}
-nav.tabs button.on{color:var(--ac);font-weight:650}
-.hero h1{font-size:36px;margin:8px 0 0}
-.lead{font-size:16px;color:var(--mut);margin:.4em 0 1em;max-width:34em}
-.steps{padding-left:1.3em;margin:0 0 1.4em}.steps li{margin:.35em 0}
-.big{font-size:56px;font-weight:750;letter-spacing:-.03em;line-height:1.05;margin-top:6px}
-.bar{position:fixed;left:0;right:0;bottom:0;margin:0 auto;max-width:640px;padding:8px 14px calc(8px + env(safe-area-inset-bottom,0px));background:var(--card);border-top:1px solid var(--bd)}
-.go{width:100%;min-height:50px;border:0;border-radius:10px;background:var(--ac);color:var(--bg);font:inherit;font-weight:650;cursor:pointer}
-button:focus-visible,a:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
-</style>
+<meta name="theme-color" content="#070a14">
+<meta name="color-scheme" content="dark">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Sora:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+<div class="bg-blobs" aria-hidden="true">
+  <span class="blob blob-teal"></span>
+  <span class="blob blob-violet"></span>
+  <span class="blob blob-blue"></span>
+</div>
 <div id="app"></div>
 <script>
-const START="2026-12-07",LAST="2027-04-02",KEY="bunkmaster.v1",BATCHES=["B1","B2","B3"];
-// Non-lecture days from the term calendar (red cells in Dec, blackened cells + IA/exam days in Jan-Apr).
-const OFF_R=[["2026-12-25","2026-12-31","Christmas and winter break"],["2027-01-01","2027-01-01","New Year's Day"],
-["2027-01-16","2027-01-16","IA-I"],["2027-01-23","2027-01-23","Community's Day"],["2027-01-25","2027-01-25","IA-I"],
-["2027-01-26","2027-01-26","Republic Day"],["2027-01-30","2027-01-30","IA-I"],["2027-02-02","2027-02-07","Alegria"],
-["2027-02-19","2027-02-19","Shiv Jayanti"],["2027-03-06","2027-03-06","Maha Shivratri"],["2027-03-10","2027-03-10","Ramzan Eid (tentative)"],
-["2027-03-20","2027-03-20","IA-II"],["2027-03-22","2027-03-22","Holi"],["2027-03-26","2027-03-26","Good Friday"],
-["2027-03-27","2027-03-27","IA-II"],["2027-04-03","2027-04-03","IA-II"]];
-// Timetable: [startHour, hours, ...names]. One name = whole class; three names = B1, B2, B3. Name = "Subject|Faculty".
-const TT={
-1:[[10,2,"OS Lab|SHC","WP Lab|RAF","AM-IV Tuts|ASM"],[12,1,"DAA|KIR"],[14,1,"WP|NVG"],[15,1,"PFM|PRN"],[16,1,"EN|ARA"]],
-2:[[11,1,"OS|DE"],[12,1,"AM-IV|ASM"],[14,1,"DAA|KIR"],[15,2,"DAA Lab|TEM","OS Lab|PRK","WP Lab|BSP"]],
-3:[[10,1,"OS|DE"],[11,1,"WP|NVG"],[12,2,"AM-IV Tuts|ASM","DAA Lab|PPR","OS Lab|PRK"],[15,1,"CGVR|SHS"]],
-4:[[10,2,"WP Lab|PPR","AM-IV Tuts|SAB","DAA Lab|KIR"],[12,1,"EN|ARA"],[14,1,"CGVR|SHS"],[15,1,"DAA|KIR"],[16,1,"AM-IV|ASM"]],
-5:[[10,1,"CGVR|SHS"],[11,1,"OS|DE"],[12,1,"AM-IV|ASM"],[14,1,"PFM|PRN"]]};
-const SAT=[[10,1,"Placement Activity|-"]],SAT13=[[11,1,"DAA|KIR"],[12,1,"OS|DE"]],SAT24=[[11,1,"WP|NVG"],[12,1,"CGVR|SHS"]];
-
-const $=q=>document.querySelector(q);
-let st={batch:null,marks:{},done:false},tab="home",today,nowH;
-try{Object.assign(st,JSON.parse(localStorage.getItem(KEY)||"{}"))}catch(e){}
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(st))}catch(e){}};
-const pad=n=>String(n).padStart(2,"0");
-const D=s=>new Date(s+"T00:00:00Z");
-const addDays=(s,n)=>{const d=D(s);d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
-const tick=()=>{const n=new Date();today=n.getFullYear()+"-"+pad(n.getMonth()+1)+"-"+pad(n.getDate());nowH=n.getHours()+n.getMinutes()/60};
-const OFF={};for(const[a,b,n]of OFF_R)for(let d=a;d<=b;d=addDays(d,1))OFF[d]=n;
-const mk=b=>st.marks[b.ids[0]];
-const past=b=>!!mk(b)||b.date<today||(b.date==today&&b.s+b.h<=nowH);
-
-function blocksOn(date){
-  if(date<START||date>LAST||OFF[date])return[];
-  const d=D(date),wd=d.getUTCDay();let t;
-  if(wd==0)return[];
-  if(wd==6){const n=Math.ceil(d.getUTCDate()/7);if(n>4)return[];t=[...SAT,...(n%2?SAT13:SAT24)]}else t=TT[wd];
-  const bi=BATCHES.indexOf(st.batch);
-  return t.map(([s,h,...x])=>{
-    const[sub,fac]=(x.length>1?x[bi]:x[0]).split("|");
-    return{date,s,h,sub,fac,count:sub!=="Placement Activity",ids:Array.from({length:h},(_,i)=>st.batch+"|"+date+"|"+(s+i))};
-  });
-}
-
-// Per-subject numbers. Each hour = 1 lecture, labs = 2. Mass-bunked lectures are dropped from the total.
-// Unmarked past lectures count as missed until the student marks them.
-function stats(){
-  const S={};
-  for(let d=START;d<=LAST;d=addDays(d,1))for(const b of blocksOn(d)){
-    if(!b.count)continue;
-    const s=S[b.sub]??={sub:b.sub,total:0,att:0,miss:0,unm:0,mass:0,done:0};
-    const m=mk(b);
-    if(m==="M"){s.mass+=b.h;continue}
-    s.total+=b.h;
-    if(past(b)){s.done+=b.h;if(m==="P")s.att+=b.h;else{s.miss+=b.h;if(!m)s.unm+=b.h}}
-  }
-  for(const s of Object.values(S)){s.max=Math.floor(s.total/4);s.left=s.max-s.miss;s.pct=s.done?Math.round(100*s.att/s.done):null}
-  return S;
-}
-
-const label=d=>D(d).toLocaleDateString("en-IN",{weekday:"short",day:"numeric",month:"short",timeZone:"UTC"});
-
-function card(b,S){
-  const m=mk(b),s=S[b.sub];let tag;
-  if(!b.count)tag=`<span class=tag>Not counted</span>`;
-  else if(m==="P")tag=`<span class="tag ok">Attended</span>`;
-  else if(m==="A")tag=`<span class="tag bad">Missed</span>`;
-  else if(m==="M")tag=`<span class=tag>Mass bunk, not counted</span>`;
-  else if(!past(b)){const l=s.left,a=l-b.h,c=a<0?"bad":a<2?"warn":"ok";
-    tag=`<span class="tag ${c}">${a<0?"Don't bunk":a<2?"Risky":"Safe to bunk"}, ${Math.max(l,0)} left</span>`}
-  else tag=`<span class="tag warn">Unmarked, counts as missed</span>`;
-  const btn=b.count&&b.date<=today?`<div class=seg>${[["P","Present"],["A","Absent"],["M","Mass bunk"]].map(([k,t])=>
-    `<button class="${m==k?"on":""}" data-d="${b.date}" data-s="${b.s}" data-h="${b.h}" data-m="${k}">${t}</button>`).join("")}</div>`:"";
-  return `<div class=card><div class=row><b>${b.sub}</b>${tag}</div><div class=mut>${b.s}:00 to ${b.s+b.h}:00${b.h>1?", counts as "+b.h+" lectures":""}${b.fac&&b.fac!="-"?", "+b.fac:""}</div>${btn}</div>`;
-}
-
-function dayHTML(date,S,edit){
-  const bl=blocksOn(date),h=`<h3>${label(date)}${date==today?" (today)":""}</h3>`;
-  if(!bl.length)return h+`<p class=mut>${OFF[date]||(D(date).getUTCDay()?"No lectures":"Sunday")}</p>`;
-  return h+bl.map(b=>card(b,S)).join("")+(edit&&bl.some(b=>b.count&&!mk(b))?`<button class=all data-all="${date}">Mark all unmarked as present</button>`:"");
-}
-
-function subjHTML(S){
-  return Object.values(S).sort((a,b)=>a.left-b.left).map(s=>{
-    const c=s.left<=0?"bad":s.left<=2?"warn":"ok";
-    return `<div class=card><div class=row><b>${s.sub}</b><span class="tag ${c}">${Math.max(s.left,0)} bunks left</span></div>
-    <div class=mut>${s.pct!=null?s.pct+"% attended ("+s.att+" of "+s.done+")":"No lectures held yet"}. Semester total ${s.total}, miss at most ${s.max}.${s.mass?" Mass bunks: "+s.mass+".":""}${s.unm?" "+s.unm+" unmarked.":""}</div></div>`}).join("");
-}
-const unNote=un=>un?`<p class=note>${un} past lecture${un>1?"s are":" is"} unmarked and counted as missed until you <a href="#" data-t="log">log ${un>1?"them":"it"}</a>.</p>`:"";
-function pastDays(asc){const a=[];for(let d=START;d<=today&&d<=LAST;d=addDays(d,1))if(blocksOn(d).length)a.push(d);return asc?a:a.reverse()}
-const head=()=>`<header><h1>LetsBunk</h1><span class=mut>SY Comp-B, batch ${st.batch} <a href="#" data-b="">change</a></span></header>`;
-
-function welcome(){
-  return `<div class=hero><h1>LetsBunk</h1><p class=lead>Bunk smart, not blind. Tell LetsBunk what you've actually sat through and it works out how many lectures you can still skip without dropping under 75%.</p>
-  <ol class=steps><li>Pick your batch</li><li>Catch up on every lecture you've sat through since 7 Dec</li><li>See your attendance and how much you can bunk</li></ol></div>
-  <h2>Which batch are you in?</h2><p class=mut>Your lab and tutorial slots depend on it.</p><div class=seg>${BATCHES.map(x=>`<button data-b="${x}">${x}</button>`).join("")}</div>`;
-}
-
-function home(S,un){
-  const L=Object.values(S),att=L.reduce((a,s)=>a+s.att,0),done=L.reduce((a,s)=>a+s.done,0),
-    skip=L.reduce((a,s)=>a+Math.max(s.left,0),0),risk=L.filter(s=>s.left<=0).length;
-  return `<section><div class=big>${done?Math.round(100*att/done)+"%":"None yet"}</div>
-  <div class=mut>${done?"overall attendance, "+att+" of "+done+" lectures":"No lectures have been held yet"}</div>
-  <p>You can still skip up to <b>${skip}</b> lecture hour${skip==1?"":"s"} this semester, spread across subjects.${risk?` ${risk} subject${risk>1?"s are":" is"} at the limit, so don't bunk ${risk>1?"those":"that"}.`:""}</p></section>
-  ${unNote(un)}<h3>Subjects, tightest first</h3>${subjHTML(S)}`;
-}
-
-function render(){
-  tick();const app=$("#app");
-  if(!st.batch){app.innerHTML=welcome();return}
-  const S=stats(),un=Object.values(S).reduce((a,s)=>a+s.unm,0);
-  if(!st.done){
-    const days=pastDays(true).map(d=>dayHTML(d,S,true)).join("")||"<p class=mut>No lectures have happened yet, so there's nothing to catch up on.</p>";
-    app.innerHTML=head()+`<h2>Catch up first</h2><p class=lead>Mark every lecture you've sat through since 7 Dec. Be honest, your numbers are only as good as your marks. Quick way: tap "Mark all unmarked as present" on each day, then fix the ones you missed.</p>${days}
-    <div class=bar><button class=go data-go="1">Show my dashboard${un?" ("+un+" unmarked count as missed)":""}</button></div>`;return}
-  let body;
-  if(tab=="plan"){body=unNote(un);for(let i=0;i<7;i++)body+=dayHTML(addDays(today,i),S,false)}
-  else if(tab=="log"){body=`<h2>Log your lectures</h2><p class=lead>Come back after your lectures and mark what you sat through, so your dashboard stays true.</p>`+(pastDays(false).map(d=>dayHTML(d,S,true)).join("")||"<p class=mut>Nothing to log yet.</p>")}
-  else body=home(S,un);
-  app.innerHTML=head()+body+`<p class=mut>You need 75% in every subject. Student Chapter Activity (Sat 2 to 5) isn't tracked yet.</p>
-  <nav class=tabs>${[["home","Home"],["plan","Plan"],["log","Log"]].map(([k,t])=>`<button class="${tab==k?"on":""}" data-t="${k}">${t}</button>`).join("")}</nav>`;
-}
-
-document.addEventListener("click",e=>{
-  const t=e.target.closest("[data-b],[data-t],[data-m],[data-all],[data-go]");if(!t)return;
-  e.preventDefault();const d=t.dataset;
-  if("b" in d)st.batch=d.b||null;
-  else if(d.go){st.done=true;tab="home"}
-  else if(d.t)tab=d.t;
-  else if(d.m){const s=+d.s,h=+d.h,k0=st.batch+"|"+d.d+"|"+s,cur=st.marks[k0];
-    for(let i=0;i<h;i++){const k=st.batch+"|"+d.d+"|"+(s+i);if(cur==d.m)delete st.marks[k];else st.marks[k]=d.m}}
-  else if(d.all){tick();for(const b of blocksOn(d.all))if(b.count&&!mk(b))b.ids.forEach(k=>st.marks[k]="P")}
-  save();render();if(d.t)scrollTo(0,0);
-});
-document.addEventListener("visibilitychange",()=>{if(!document.hidden)render()}); // refresh "today" when the app is reopened
-render();
-try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
-if("serviceWorker" in navigator&&(location.protocol=="https:"||location.hostname=="localhost"))navigator.serviceWorker.register("sw.js").catch(()=>{});
+(function () {
+  try {
+    var tasks = [];
+    var hadController = "serviceWorker" in navigator && !!navigator.serviceWorker.controller;
+    var unregistered = false;
+    if ("serviceWorker" in navigator) {
+      tasks.push(
+        navigator.serviceWorker.getRegistrations().then(function (regs) {
+          return Promise.all(regs.map(function (r) { return r.unregister(); })).then(function (res) {
+            if (res.some(Boolean)) unregistered = true;
+          });
+        }).catch(function () {})
+      );
+    }
+    if ("caches" in window) {
+      tasks.push(
+        caches.keys().then(function (keys) {
+          return Promise.all(keys.filter(function (k) {
+            return k.indexOf("letsbunk") === 0;
+          }).map(function (k) { return caches.delete(k); }));
+        }).catch(function () {})
+      );
+    }
+    if (tasks.length) {
+      Promise.all(tasks).then(function () {
+        if (hadController && unregistered) {
+          try {
+            if (!sessionStorage.getItem("lb_sw_cleaned")) {
+              sessionStorage.setItem("lb_sw_cleaned", "1");
+              location.reload();
+            }
+          } catch (e) {}
+        }
+      });
+    }
+  } catch (e) {}
+})();
 </script>
+<script src="js/data.js"></script>
+<script src="js/logic.js"></script>
+<script src="js/app.js"></script>
 </body>
 </html>
