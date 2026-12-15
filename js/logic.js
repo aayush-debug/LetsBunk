@@ -334,6 +334,9 @@
     if (raw.batch != null && clean.batch == null) {
       return { ok: false, error: "invalid_batch", raw: rawText };
     }
+    if (raw.marks && Object.keys(raw.marks).length > 0 && Object.keys(clean.marks).length === 0) {
+      return { ok: false, error: "invalid_marks", raw: rawText };
+    }
     return { ok: true, state: clean };
   }
 

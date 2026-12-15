@@ -38,14 +38,6 @@ All schedule and calendar constants live in [js/data.js](js/data.js):
   npx serve
   ```
 
-## Running Tests
-
-Run the dependency-free Node test suite:
-
-```sh
-node tests/logic.test.js
-```
-
 ## Deploying to Vercel
 
 1. Push the repository to GitHub.
