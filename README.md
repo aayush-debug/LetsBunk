@@ -11,6 +11,9 @@ No build step and no backend. Attendance is saved in the browser's localStorage,
 - Mass bunk: no attendance is recorded, so that lecture is removed from the total.
 - Unmarked past lectures count as missed until you mark them in Catch-up.
 
+## First run
+Welcome screen, pick your batch, catch up on lectures since 7 Dec, then the dashboard shows overall attendance and bunks left per subject. Use the Log tab after lectures and Plan to decide what to skip.
+
 ## Install on a phone
 - iPhone: open the link in Safari, tap Share, then Add to Home Screen.
 - Android: open in Chrome, then Install app (or Add to Home screen).

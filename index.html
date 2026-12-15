@@ -41,6 +41,12 @@ html{-webkit-text-size-adjust:100%}
 nav.tabs{position:fixed;left:0;right:0;bottom:0;margin:0 auto;max-width:640px;display:flex;background:var(--card);border-top:1px solid var(--bd);padding:6px max(8px,env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) max(8px,env(safe-area-inset-left,0px))}
 nav.tabs button{flex:1;min-height:48px;border:0;background:none;color:var(--mut);font:inherit;border-radius:10px;cursor:pointer}
 nav.tabs button.on{color:var(--ac);font-weight:650}
+.hero h1{font-size:36px;margin:8px 0 0}
+.lead{font-size:16px;color:var(--mut);margin:.4em 0 1em;max-width:34em}
+.steps{padding-left:1.3em;margin:0 0 1.4em}.steps li{margin:.35em 0}
+.big{font-size:56px;font-weight:750;letter-spacing:-.03em;line-height:1.05;margin-top:6px}
+.bar{position:fixed;left:0;right:0;bottom:0;margin:0 auto;max-width:640px;padding:8px 14px calc(8px + env(safe-area-inset-bottom,0px));background:var(--card);border-top:1px solid var(--bd)}
+.go{width:100%;min-height:50px;border:0;border-radius:10px;background:var(--ac);color:var(--bg);font:inherit;font-weight:650;cursor:pointer}
 button:focus-visible,a:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 </style>
 </head>
@@ -65,7 +71,7 @@ const TT={
 const SAT=[[10,1,"Placement Activity|-"]],SAT13=[[11,1,"DAA|KIR"],[12,1,"OS|DE"]],SAT24=[[11,1,"WP|NVG"],[12,1,"CGVR|SHS"]];
 
 const $=q=>document.querySelector(q);
-let st={batch:null,marks:{}},tab="plan",today,nowH;
+let st={batch:null,marks:{},done:false},tab="home",today,nowH;
 try{Object.assign(st,JSON.parse(localStorage.getItem(KEY)||"{}"))}catch(e){}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(st))}catch(e){}};
 const pad=n=>String(n).padStart(2,"0");
@@ -130,26 +136,48 @@ function subjHTML(S){
   return Object.values(S).sort((a,b)=>a.left-b.left).map(s=>{
     const c=s.left<=0?"bad":s.left<=2?"warn":"ok";
     return `<div class=card><div class=row><b>${s.sub}</b><span class="tag ${c}">${Math.max(s.left,0)} bunks left</span></div>
-    <div class=mut>Attended ${s.att} of ${s.done}${s.pct!=null?" ("+s.pct+"%)":""}. Semester total ${s.total}, you can miss at most ${s.max}.${s.mass?" Mass bunks: "+s.mass+".":""}${s.unm?" "+s.unm+" unmarked.":""}</div></div>`}).join("");
+    <div class=mut>${s.pct!=null?s.pct+"% attended ("+s.att+" of "+s.done+")":"No lectures held yet"}. Semester total ${s.total}, miss at most ${s.max}.${s.mass?" Mass bunks: "+s.mass+".":""}${s.unm?" "+s.unm+" unmarked.":""}</div></div>`}).join("");
+}
+const unNote=un=>un?`<p class=note>${un} past lecture${un>1?"s are":" is"} unmarked and counted as missed until you <a href="#" data-t="log">log ${un>1?"them":"it"}</a>.</p>`:"";
+function pastDays(asc){const a=[];for(let d=START;d<=today&&d<=LAST;d=addDays(d,1))if(blocksOn(d).length)a.push(d);return asc?a:a.reverse()}
+const head=()=>`<header><h1>LetsBunk</h1><span class=mut>SY Comp-B, batch ${st.batch} <a href="#" data-b="">change</a></span></header>`;
+
+function welcome(){
+  return `<div class=hero><h1>LetsBunk</h1><p class=lead>Bunk smart, not blind. Tell LetsBunk what you've actually sat through and it works out how many lectures you can still skip without dropping under 75%.</p>
+  <ol class=steps><li>Pick your batch</li><li>Catch up on every lecture you've sat through since 7 Dec</li><li>See your attendance and how much you can bunk</li></ol></div>
+  <h2>Which batch are you in?</h2><p class=mut>Your lab and tutorial slots depend on it.</p><div class=seg>${BATCHES.map(x=>`<button data-b="${x}">${x}</button>`).join("")}</div>`;
+}
+
+function home(S,un){
+  const L=Object.values(S),att=L.reduce((a,s)=>a+s.att,0),done=L.reduce((a,s)=>a+s.done,0),
+    skip=L.reduce((a,s)=>a+Math.max(s.left,0),0),risk=L.filter(s=>s.left<=0).length;
+  return `<section><div class=big>${done?Math.round(100*att/done)+"%":"None yet"}</div>
+  <div class=mut>${done?"overall attendance, "+att+" of "+done+" lectures":"No lectures have been held yet"}</div>
+  <p>You can still skip up to <b>${skip}</b> lecture hour${skip==1?"":"s"} this semester, spread across subjects.${risk?` ${risk} subject${risk>1?"s are":" is"} at the limit, so don't bunk ${risk>1?"those":"that"}.`:""}</p></section>
+  ${unNote(un)}<h3>Subjects, tightest first</h3>${subjHTML(S)}`;
 }
 
 function render(){
   tick();const app=$("#app");
-  if(!st.batch){app.innerHTML=`<h1>LetsBunk</h1><h2>Which batch are you in?</h2><p class=mut>Your lab and tutorial slots depend on it.</p><div class=seg>${BATCHES.map(x=>`<button data-b="${x}">${x}</button>`).join("")}</div>`;return}
-  const S=stats(),un=Object.values(S).reduce((a,s)=>a+s.unm,0);let body="";
-  if(tab=="plan"){for(let i=0;i<7;i++)body+=dayHTML(addDays(today,i),S,false)}
-  else if(tab=="catch"){for(let d=START;d<=today&&d<=LAST;d=addDays(d,1))if(blocksOn(d).length)body+=dayHTML(d,S,true);if(!body)body="<p class=mut>Nothing to catch up on yet.</p>"}
-  else body=subjHTML(S);
-  app.innerHTML=`<header><h1>LetsBunk</h1><span class=mut>SY Comp-B, batch ${st.batch} <a href="#" data-b="">change</a></span></header>
-  <nav class=tabs>${[["plan","Plan"],["catch","Catch-up"],["subj","Subjects"]].map(([k,t])=>`<button class="${tab==k?"on":""}" data-t="${k}">${t}</button>`).join("")}</nav>
-  ${un?`<p class=note>${un} past lecture${un>1?"s are":" is"} unmarked and counted as missed until you mark ${un>1?"them":"it"} in Catch-up.</p>`:""}${body}
-  <p class=mut>You need 75% in every subject. Student Chapter Activity (Sat 2 to 5) isn't tracked yet.</p>`;
+  if(!st.batch){app.innerHTML=welcome();return}
+  const S=stats(),un=Object.values(S).reduce((a,s)=>a+s.unm,0);
+  if(!st.done){
+    const days=pastDays(true).map(d=>dayHTML(d,S,true)).join("")||"<p class=mut>No lectures have happened yet, so there's nothing to catch up on.</p>";
+    app.innerHTML=head()+`<h2>Catch up first</h2><p class=lead>Mark every lecture you've sat through since 7 Dec. Be honest, your numbers are only as good as your marks. Quick way: tap "Mark all unmarked as present" on each day, then fix the ones you missed.</p>${days}
+    <div class=bar><button class=go data-go="1">Show my dashboard${un?" ("+un+" unmarked count as missed)":""}</button></div>`;return}
+  let body;
+  if(tab=="plan"){body=unNote(un);for(let i=0;i<7;i++)body+=dayHTML(addDays(today,i),S,false)}
+  else if(tab=="log"){body=`<h2>Log your lectures</h2><p class=lead>Come back after your lectures and mark what you sat through, so your dashboard stays true.</p>`+(pastDays(false).map(d=>dayHTML(d,S,true)).join("")||"<p class=mut>Nothing to log yet.</p>")}
+  else body=home(S,un);
+  app.innerHTML=head()+body+`<p class=mut>You need 75% in every subject. Student Chapter Activity (Sat 2 to 5) isn't tracked yet.</p>
+  <nav class=tabs>${[["home","Home"],["plan","Plan"],["log","Log"]].map(([k,t])=>`<button class="${tab==k?"on":""}" data-t="${k}">${t}</button>`).join("")}</nav>`;
 }
 
 document.addEventListener("click",e=>{
-  const t=e.target.closest("[data-b],[data-t],[data-m],[data-all]");if(!t)return;
+  const t=e.target.closest("[data-b],[data-t],[data-m],[data-all],[data-go]");if(!t)return;
   e.preventDefault();const d=t.dataset;
   if("b" in d)st.batch=d.b||null;
+  else if(d.go){st.done=true;tab="home"}
   else if(d.t)tab=d.t;
   else if(d.m){const s=+d.s,h=+d.h,k0=st.batch+"|"+d.d+"|"+s,cur=st.marks[k0];
     for(let i=0;i<h;i++){const k=st.batch+"|"+d.d+"|"+(s+i);if(cur==d.m)delete st.marks[k];else st.marks[k]=d.m}}
