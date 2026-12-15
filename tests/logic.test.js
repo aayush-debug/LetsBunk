@@ -10,6 +10,7 @@ const { START, LAST, DIVS, SCHEDULE_OVERRIDES } = DATA;
 const {
   addDays,
   nowInfo,
+  getLecturesForDate,
   blocksOn,
   overrideFor,
   ended,
@@ -316,7 +317,7 @@ test("localStorage mark keys migrate from B1|date|hour to B|B1|date|hour", () =>
     welcomeDismissed: false,
     calMonth: null,
     savedAt: 0,
-    overridesCleared: false,
+    "overrides-v2": false,
     overrideNotice: false
   });
 
@@ -565,7 +566,7 @@ test("one-time override migration clears only target division-date pairs, backs 
 
   const first = applyOverrideClearMigration(preState);
   assert.equal(first.didClear, true);
-  assert.equal(first.state.overridesCleared, true);
+  assert.equal(first.state["overrides-v2"], true);
   assert.equal(first.state.overrideNotice, true);
   assert.deepEqual(first.cleared, {
     "B|B1|2026-12-10|10": "P",
@@ -601,14 +602,119 @@ test("one-time override migration clears only target division-date pairs, backs 
     marks: { "B|B1|2026-12-08|11": "P" }
   });
   assert.equal(cleanUser.didClear, false);
-  assert.equal(cleanUser.state.overridesCleared, true);
+  assert.equal(cleanUser.state["overrides-v2"], true);
   assert.equal(cleanUser.state.overrideNotice, false);
 
   // Round-trips cleanly through serializeState/parseState
   const roundTrip = parseState(serializeState(first.state));
   assert.equal(roundTrip.ok, true);
-  assert.equal(roundTrip.state.overridesCleared, true);
+  assert.equal(roundTrip.state["overrides-v2"], true);
   assert.equal(roundTrip.state.overrideNotice, true);
+});
+
+test("getLecturesForDate applies circular overrides across every batch and leaves other dates unchanged", () => {
+  assert.equal(typeof getLecturesForDate, "function");
+
+  for (const b of DIVS.B.batches) {
+    const lectures = getLecturesForDate("B", b, "2026-12-10");
+    assert.equal(lectures.reduce((sum, x) => sum + x.h, 0), 4);
+    assert.deepEqual(lectures.map(x => [x.s, x.sub]), [
+      [11, "DAA"],
+      [12, "EN"],
+      [14, "CGVR"],
+      [15, "AM-IV"]
+    ]);
+  }
+  for (const b of DIVS.A.batches) {
+    assert.deepEqual(getLecturesForDate("A", b, "2026-12-11").map(x => [x.s, x.sub]), [
+      [11, "AM-IV"],
+      [12, "DAA"],
+      [13, "CGVR"]
+    ]);
+    assert.deepEqual(
+      getLecturesForDate("A", b, "2026-12-10"),
+      getLecturesForDate("A", b, "2026-12-10", { useOverrides: false })
+    );
+  }
+  for (const b of DIVS.C.batches) {
+    assert.deepEqual(getLecturesForDate("C", b, "2026-12-11").map(x => [x.s, x.sub]), [
+      [11, "DAA"],
+      [12, "AM-IV"],
+      [14, "CGVR"],
+      [15, "EN"]
+    ]);
+    assert.deepEqual(
+      getLecturesForDate("C", b, "2026-12-10"),
+      getLecturesForDate("C", b, "2026-12-10", { useOverrides: false })
+    );
+  }
+  for (const b of DIVS.B.batches) {
+    assert.deepEqual(
+      getLecturesForDate("B", b, "2026-12-11"),
+      getLecturesForDate("B", b, "2026-12-11", { useOverrides: false })
+    );
+  }
+  for (const [div, info] of Object.entries(DIVS)) {
+    for (const batch of info.batches) {
+      for (let d = "2026-12-14"; d <= LAST; d = addDays(d, 1)) {
+        assert.deepEqual(
+          getLecturesForDate(div, batch, d).map(({ override, ...rest }) => rest),
+          getLecturesForDate(div, batch, d, { useOverrides: false }).map(({ override, ...rest }) => rest)
+        );
+      }
+    }
+  }
+});
+
+test("no module or function outside getLecturesForDate reads the regular timetable directly", () => {
+  const root = path.resolve(__dirname, "..");
+  const jsFiles = ["js/app.js", "js/logic.js"];
+  for (const rel of jsFiles) {
+    const src = fs.readFileSync(path.join(root, rel), "utf8");
+    if (rel === "js/app.js") {
+      assert.equal(/(\.tt\b|\.sat\b|\.sat13\b|\.sat24\b)/.test(src), false, "js/app.js must not read timetable directly");
+    } else {
+      // In js/logic.js, regular timetable access is strictly inside getLecturesForDate()
+      const fnStart = src.indexOf("function getLecturesForDate");
+      assert.ok(fnStart >= 0, "getLecturesForDate must exist in js/logic.js");
+      const fnEnd = src.indexOf("\n  }", fnStart);
+      const outside = src.slice(0, fnStart) + src.slice(fnEnd);
+      assert.equal(/(\.tt\b|\.sat\b|\.sat13\b|\.sat24\b)/.test(outside), false, "No function outside getLecturesForDate may read regular timetable directly");
+    }
+  }
+});
+
+test("overrides-v2 migration runs even if legacy overridesCleared flag was already set, and index.html busts script caches", () => {
+  // Even if an earlier build set overridesCleared: true while overrides were stale, overrides-v2 must still clear once.
+  const staleFlagState = {
+    v: 2,
+    division: "B",
+    batch: "B2",
+    marks: {
+      "B|B2|2026-12-10|10": "P",
+      "B|B2|2026-12-08|11": "P"
+    },
+    overridesCleared: true,
+    welcomeDismissed: true,
+    savedAt: 1000
+  };
+  const migrated = applyOverrideClearMigration(staleFlagState);
+  assert.equal(migrated.didClear, true);
+  assert.equal(migrated.state["overrides-v2"], true);
+  assert.equal("B|B2|2026-12-10|10" in migrated.state.marks, false);
+  assert.equal(migrated.state.marks["B|B2|2026-12-08|11"], "P");
+
+  // Once overrides-v2 is true, subsequent runs do not clear newly marked lectures.
+  const reMarked = { ...migrated.state, marks: { ...migrated.state.marks, "B|B2|2026-12-10|11": "P" } };
+  const second = applyOverrideClearMigration(reMarked);
+  assert.equal(second.didClear, false);
+  assert.equal(second.state.marks["B|B2|2026-12-10|11"], "P");
+
+  // index.html busts cache on local CSS/JS assets so updated JS/data always match HTML
+  const html = fs.readFileSync(path.resolve(__dirname, "..", "index.html"), "utf8");
+  for (const asset of ["css/style.css", "js/data.js", "js/logic.js", "js/app.js"]) {
+    assert.ok(new RegExp(asset.replace(".", "\\.") + "\\?v=").test(html), `Missing cache-buster query on ${asset}`);
+  }
 });
 
 console.log(`All ${passed} tests passed.`);

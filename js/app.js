@@ -7,7 +7,7 @@
     D,
     addDays,
     nowInfo,
-    blocksOn,
+    getLecturesForDate,
     mk,
     ended,
     past,
@@ -309,7 +309,7 @@
     let html = `<h3>Next 7 days</h3>`;
     for (let i = 0; i < 7; i++) {
       const date = addDays(today, i);
-      const bl = blocksOn(st.division, st.batch, date);
+      const bl = getLecturesForDate(st.division, st.batch, date);
       const dc = dayColor(st.division, st.batch, date, st.marks);
       html += `<h3 class="day-label">${label(date)}${date === today ? " (today)" : ""}</h3>`;
       if (!bl.length) {
@@ -324,7 +324,7 @@
 
   function sheetHTML(S, overallBelow75) {
     if (!selectedDay) return "";
-    const blocks = blocksOn(st.division, st.batch, selectedDay);
+    const blocks = getLecturesForDate(st.division, st.batch, selectedDay);
     const dc = dayColor(st.division, st.batch, selectedDay, st.marks);
     const isToday = selectedDay === today;
     const isOverridden = !!overrideFor(st.division, selectedDay);
@@ -518,7 +518,7 @@
       selectedDay = null;
     } else if (d.dayMark && selectedDay) {
       tick();
-      for (const b of blocksOn(st.division, st.batch, selectedDay)) {
+      for (const b of getLecturesForDate(st.division, st.batch, selectedDay)) {
         if (ended(b, today, nowH)) {
           b.ids.forEach(k => { st.marks[k] = d.dayMark; });
         }
@@ -580,7 +580,7 @@
       render();
       return;
     }
-    const crossed = st.division && st.batch && blocksOn(st.division, st.batch, today)
+    const crossed = st.division && st.batch && getLecturesForDate(st.division, st.batch, today)
       .some(b => b.s + b.h > prevNowH && b.s + b.h <= nowH);
     if (crossed) render();
   }
@@ -631,7 +631,7 @@
         calMonth = st.calMonth ? clampMonth(st.calMonth) : clampMonth(today.slice(0, 7));
         pickerOpen = !(st.division && st.batch);
         pickerDiv = st.division;
-        if (lsMig.didClear || !parsed.state.overridesCleared) {
+        if (lsMig.didClear || !parsed.state["overrides-v2"]) {
           save({ keepTimestamp: !lsMig.didClear });
         }
         // Render immediately so returning users never see the picker or an empty dashboard.
@@ -651,7 +651,7 @@
               pickerDiv = st.division;
               save({ keepTimestamp: !idbMig.didClear });
               render();
-            } else if (idbMig.didClear || !idbState.overridesCleared || !idbState.savedAt || st.savedAt > idbState.savedAt) {
+            } else if (idbMig.didClear || !idbState["overrides-v2"] || !idbState.savedAt || st.savedAt > idbState.savedAt) {
               if (idbMig.didClear && !st.overrideNotice) {
                 st.overrideNotice = true;
                 save({ keepTimestamp: false });
@@ -729,7 +729,7 @@
 
     // Brand-new visit.
     st = emptyState();
-    st.overridesCleared = true;
+    st["overrides-v2"] = true;
     calMonth = clampMonth(today.slice(0, 7));
     pickerOpen = true;
     pickerDiv = null;

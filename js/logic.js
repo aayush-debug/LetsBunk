@@ -47,9 +47,9 @@
     return (byDate && byDate[div]) || null;
   }
 
-  function blocksOn(div, batch, date, opts) {
+  function getLecturesForDate(division, batch, date, opts) {
     if (date < START || date > LAST || OFF[date]) return [];
-    const divData = DIVS[div];
+    const divData = DIVS[division];
     if (!divData) return [];
     const bi = divData.batches.indexOf(batch);
     if (bi < 0) return [];
@@ -60,7 +60,7 @@
     if (wd === 6 && Math.ceil(d.getUTCDate() / 7) > 4) return [];
 
     const useOverrides = !opts || opts.useOverrides !== false;
-    const ov = useOverrides ? overrideFor(div, date) : null;
+    const ov = useOverrides ? overrideFor(division, date) : null;
     let t;
     if (ov) {
       t = ov;
@@ -80,10 +80,12 @@
         sub,
         fac,
         override: !!ov,
-        ids: Array.from({ length: h }, (_, i) => div + "|" + batch + "|" + date + "|" + (s + i))
+        ids: Array.from({ length: h }, (_, i) => division + "|" + batch + "|" + date + "|" + (s + i))
       };
     });
   }
+
+  const blocksOn = getLecturesForDate;
 
   const mk = (marks, b) => (marks && b && b.ids.length ? marks[b.ids[0]] : undefined);
 
@@ -130,7 +132,7 @@
     const mMap = marks || {};
     const S = {};
     for (let d = START; d <= LAST; d = addDays(d, 1)) {
-      for (const b of blocksOn(div, batch, d, opts)) {
+      for (const b of getLecturesForDate(div, batch, d, opts)) {
         const s = (S[b.sub] ??= { sub: b.sub, total: 0, att: 0, miss: 0, unm: 0, mass: 0, held: 0 });
         const m = mk(mMap, b);
         if (m === "M") {
@@ -185,13 +187,13 @@
     if (today === undefined) today = nowInfo().today;
     const a = [];
     for (let d = START; d <= today && d <= LAST; d = addDays(d, 1)) {
-      if (blocksOn(div, batch, d).length) a.push(d);
+      if (getLecturesForDate(div, batch, d).length) a.push(d);
     }
     return asc ? a : a.reverse();
   }
 
   function dayColor(div, batch, date, marks) {
-    const blocks = blocksOn(div, batch, date);
+    const blocks = getLecturesForDate(div, batch, date);
     if (!blocks.length) {
       const reason = OFF[date] || (D(date).getUTCDay() === 0 ? "Sunday" : date < START || date > LAST ? "Outside term" : "No lectures");
       return { color: "off", symbol: "", reason };
@@ -238,7 +240,7 @@
       welcomeDismissed: false,
       calMonth: null,
       savedAt: 0,
-      overridesCleared: false,
+      "overrides-v2": false,
       overrideNotice: false
     };
   }
@@ -280,7 +282,7 @@
     if (rawDiv && DIVS[rawDiv]) st.division = rawDiv;
     if (typeof raw.batch === "string") st.batch = raw.batch;
     if (typeof raw.welcomeDismissed === "boolean") st.welcomeDismissed = raw.welcomeDismissed;
-    if (typeof raw.overridesCleared === "boolean") st.overridesCleared = raw.overridesCleared;
+    if (typeof raw["overrides-v2"] === "boolean") st["overrides-v2"] = raw["overrides-v2"];
     if (typeof raw.overrideNotice === "boolean") st.overrideNotice = raw.overrideNotice;
 
     const rawMonth = typeof raw.calMonth === "string" ? raw.calMonth : (typeof raw.month === "string" ? raw.month : null);
@@ -323,7 +325,7 @@
       welcomeDismissed: clean.welcomeDismissed,
       calMonth: clean.calMonth,
       savedAt: clean.savedAt,
-      overridesCleared: clean.overridesCleared,
+      "overrides-v2": clean["overrides-v2"],
       overrideNotice: clean.overrideNotice
     });
   }
@@ -404,7 +406,7 @@
   // before returning them in `cleared` for backup under CLEARED_OVERRIDES_KEY.
   function applyOverrideClearMigration(rawOrState) {
     const state = migrateState(rawOrState);
-    if (state.overridesCleared) {
+    if (state["overrides-v2"]) {
       return { state, cleared: {}, didClear: false };
     }
     const rawMarks = (rawOrState && typeof rawOrState.marks === "object" && !Array.isArray(rawOrState.marks))
@@ -426,7 +428,7 @@
     const nextState = migrateState({
       ...state,
       marks: kept,
-      overridesCleared: true,
+      "overrides-v2": true,
       overrideNotice: state.overrideNotice || didClear
     });
     return { state: nextState, cleared, didClear };
@@ -438,6 +440,7 @@
     addDays,
     nowInfo,
     OFF,
+    getLecturesForDate,
     blocksOn,
     mk,
     ended,
