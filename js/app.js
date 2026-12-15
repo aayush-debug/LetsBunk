@@ -47,6 +47,42 @@
   let corruptNotice = null;
   let persistRequested = false;
   let mutatedAfterBoot = false;
+  let heroAnimated = false;
+
+  function svgIcon(name, small) {
+    const cls = small ? "ico ico-sm" : "ico";
+    if (name === "chevLeft") {
+      return `<svg class="${cls}" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5L5.5 8 10 12.5"/></svg>`;
+    }
+    if (name === "chevRight") {
+      return `<svg class="${cls}" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg>`;
+    }
+    if (name === "check") {
+      return `<svg class="${cls}" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5 12.5 4.5"/></svg>`;
+    }
+    if (name === "cross") {
+      return `<svg class="${cls}" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5"/></svg>`;
+    }
+    if (name === "half") {
+      return `<svg class="${cls}" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.25"/><path d="M8 2.75A5.25 5.25 0 0 0 8 13.25Z" fill="currentColor" stroke="none"/></svg>`;
+    }
+    if (name === "alert") {
+      return `<svg class="${cls}" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.25"/><path d="M8 5.25V8.5M8 10.75v.01"/></svg>`;
+    }
+    if (name === "dash") {
+      return `<svg class="${cls}" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8H12"/></svg>`;
+    }
+    return "";
+  }
+
+  function calSymHTML(dc) {
+    if (dc.color === "green") return svgIcon("check", true);
+    if (dc.color === "orange") return svgIcon("half", true);
+    if (dc.color === "red") return svgIcon("cross", true);
+    if (dc.color === "mass") return `<span class="cal-sym-mb">MB</span>`;
+    if (dc.color === "cancelled") return svgIcon("dash", true);
+    return "";
+  }
 
   function clampMonth(ym) {
     if (ym < MONTHS[0]) return MONTHS[0];
@@ -217,26 +253,44 @@
 
     let tag;
     if (m === "P") {
-      tag = `<span class="tag ok">Attended</span>`;
+      tag = `<span class="tag ok">${svgIcon("check", true)}<span>Attended</span></span>`;
     } else if (m === "A") {
-      tag = `<span class="tag bad">Missed</span>`;
+      tag = `<span class="tag bad">${svgIcon("cross", true)}<span>Missed</span></span>`;
     } else if (m === "M") {
-      tag = `<span class="tag">Mass bunk, not counted</span>`;
+      tag = `<span class="tag">${svgIcon("dash", true)}<span>Mass bunk, not counted</span></span>`;
     } else if (!past(b, st.marks, today, nowH)) {
       const v = verdict(s, b.h, overallBelow75);
       const cls = v.tone === "bad" ? "tag bad" : v.tone === "warn" ? "tag warn" : "tag";
-      tag = `<span class="${cls}">${v.label}</span>`;
+      const ico = v.tone === "bad" ? svgIcon("cross", true) : v.tone === "warn" ? svgIcon("alert", true) : "";
+      tag = `<span class="${cls}">${ico}<span>${v.label}</span></span>`;
     } else {
-      tag = `<span class="tag warn">Unmarked, counts as missed</span>`;
+      tag = `<span class="tag warn">${svgIcon("alert", true)}<span>Unmarked, counts as missed</span></span>`;
     }
 
     const btn = isMarkable
-      ? `<div class="seg">${[["P", "Present"], ["A", "Absent"], ["M", "Mass bunk"]].map(([k, t]) =>
-          `<button type="button" class="${m == k ? "on" : ""}" data-d="${b.date}" data-s="${b.s}" data-h="${b.h}" data-m="${k}">${t}</button>`
+      ? `<div class="seg">${[["P", "Present", "check"], ["A", "Absent", "cross"], ["M", "Mass bunk", "dash"]].map(([k, t, ico]) =>
+          `<button type="button" class="${m == k ? "on" : ""}" data-d="${b.date}" data-s="${b.s}" data-h="${b.h}" data-m="${k}">${m == k ? svgIcon(ico, true) : ""}<span>${t}</span></button>`
         ).join("")}</div>`
       : "";
 
-    return `<div class="card"><div class="row"><b>${b.sub}</b>${tag}</div><div class="mut">${b.s}:00 to ${b.s + b.h}:00${b.h > 1 ? ", counts as " + b.h + " lectures" : ""}${b.fac && b.fac != "-" ? ", " + b.fac : ""}</div>${btn}</div>`;
+    const detailParts = [];
+    if (b.h > 1) detailParts.push(`Counts as ${b.h} lectures`);
+    if (b.fac && b.fac != "-") detailParts.push(b.fac);
+
+    return `<div class="lec-row">
+      <div class="lec-main">
+        <div class="lec-time">
+          <div>${pad(b.s)}:00</div>
+          <div>to ${pad(b.s + b.h)}:00</div>
+        </div>
+        <div class="lec-info">
+          <div class="lec-sub">${b.sub}</div>
+          ${detailParts.length ? `<div class="lec-detail">${detailParts.join(", ")}</div>` : ""}
+        </div>
+        <div class="lec-tag">${tag}</div>
+      </div>
+      ${btn}
+    </div>`;
   }
 
   function subjSortKey(s) {
@@ -246,21 +300,43 @@
   }
 
   function subjHTML(S) {
-    return Object.values(S).sort((a, b) => subjSortKey(a) - subjSortKey(b)).map(s => {
+    const rows = Object.values(S).sort((a, b) => subjSortKey(a) - subjSortKey(b)).map(s => {
       let tag;
-      let extra = "";
       if (!s.held) {
         tag = `<span class="tag">No data yet</span>`;
       } else if (s.below75) {
-        tag = `<span class="tag bad">Below 75%</span>`;
-        extra = `<div class="sub-warn">Attend the next ${s.recover} lecture${s.recover === 1 ? "" : "s"} in a row to get back to 75%</div>`;
+        tag = `<span class="tag bad">${svgIcon("cross", true)}<span>Below 75%</span></span>`;
       } else {
-        const cls = s.bunksLeft < 2 ? " warn" : "";
-        tag = `<span class="tag${cls}">about ${s.bunksLeft} bunk${s.bunksLeft === 1 ? "" : "s"} left</span>`;
+        tag = `<span class="tag">about ${s.bunksLeft} bunk${s.bunksLeft === 1 ? "" : "s"} left</span>`;
       }
-      const meta = `${s.held ? s.pct + "% attended (" + s.att + " of " + s.held + " held)" : "No lectures held yet"}. Semester total ${s.total}, miss at most ${s.max}.${s.mass ? " Mass bunks: " + s.mass + "." : ""}${s.unm ? " " + s.unm + " unmarked." : ""}`;
-      return `<div class="card"><div class="row"><b>${s.sub}</b>${tag}</div>${extra}<div class="mut">${meta}</div></div>`;
+      const exactPct = s.held ? Math.min(100, (100 * s.att) / s.held).toFixed(2) : "0";
+      const rec = s.below75
+        ? `Attend the next ${s.recover} lecture${s.recover === 1 ? "" : "s"} in a row to get back to 75%. `
+        : "";
+      const meta = `${rec}Semester total ${s.total}, miss at most ${s.max}.${s.mass ? " Mass bunks: " + s.mass + "." : ""}${s.unm ? " " + s.unm + " unmarked." : ""}`;
+      return `<div class="sub-row">
+        <div class="sub-top">
+          <span class="sub-name">${s.sub}</span>
+          <div class="sub-nums num">
+            <span class="sub-frac">${s.held ? s.att + " of " + s.held : "0 of 0"}</span>
+            <span class="sub-pct">${s.held ? s.pct + "%" : "&mdash;"}</span>
+          </div>
+        </div>
+        <div class="sub-mid">
+          <div class="meter-track meter-sub" aria-hidden="true">
+            <div class="meter-fill${s.below75 ? " is-bad" : ""}" style="width: ${exactPct}%"></div>
+            <span class="meter-tick" style="left: 75%"></span>
+          </div>
+          ${tag}
+        </div>
+        <div class="sub-meta">${meta}</div>
+      </div>`;
     }).join("");
+
+    return `<section class="dash-subjects">
+      <h2 class="section-heading">Subjects, tightest first</h2>
+      <div class="panel list-panel">${rows}</div>
+    </section>`;
   }
 
   function calendarHTML() {
@@ -279,47 +355,54 @@
       const dc = dayColor(st.division, st.batch, date, st.marks);
       const cls = `cal-day cal-${dc.color}${date === today ? " cal-today" : ""}${date === selectedDay ? " cal-sel" : ""}`;
       const infoText = dc.reason || dc.color;
+      const sym = calSymHTML(dc);
       cells += `<button type="button" class="${cls}" data-day="${date}" aria-label="${label(date)}, ${infoText}">
         <span class="cal-num">${day}</span>
-        <span class="cal-sym" aria-hidden="true">${dc.symbol}</span>
+        ${sym ? `<span class="cal-sym" aria-hidden="true">${sym}</span>` : ""}
       </button>`;
     }
 
-    return `<h3>Calendar</h3>
-    <div class="card cal-card">
-      <div class="cal-head">
-        <button type="button" data-cal-nav="-1"${idx <= 0 ? " disabled" : ""} aria-label="Previous month">&lsaquo;</button>
-        <b>${monthLabel}</b>
-        <button type="button" data-cal-nav="1"${idx >= MONTHS.length - 1 ? " disabled" : ""} aria-label="Next month">&rsaquo;</button>
+    return `<aside class="dash-cal">
+      <h2 class="section-heading">Calendar</h2>
+      <div class="panel panel-shadow cal-card">
+        <div class="cal-head">
+          <button type="button" class="btn-ghost" data-cal-nav="-1"${idx <= 0 ? " disabled" : ""} aria-label="Previous month">${svgIcon("chevLeft")}</button>
+          <b>${monthLabel}</b>
+          <button type="button" class="btn-ghost" data-cal-nav="1"${idx >= MONTHS.length - 1 ? " disabled" : ""} aria-label="Next month">${svgIcon("chevRight")}</button>
+        </div>
+        <div class="cal-grid" role="grid" aria-label="${monthLabel}">${cells}</div>
+        <div class="cal-legend">
+          <span class="cal-legend-item"><i class="cal-dot cal-green">${svgIcon("check", true)}</i> Attended</span>
+          <span class="cal-legend-item"><i class="cal-dot cal-orange">${svgIcon("half", true)}</i> Half attended</span>
+          <span class="cal-legend-item"><i class="cal-dot cal-red">${svgIcon("cross", true)}</i> Missed</span>
+          <span class="cal-legend-item"><i class="cal-dot cal-mass">MB</i> Mass bunk</span>
+          <span class="cal-legend-item"><i class="cal-dot cal-neutral"></i> Unmarked</span>
+          <span class="cal-legend-item"><i class="cal-dot cal-off"></i> Holiday or off</span>
+          <span class="cal-legend-item"><i class="cal-dot cal-neutral cal-today"></i> Today</span>
+        </div>
       </div>
-      <div class="cal-grid" role="grid" aria-label="${monthLabel}">${cells}</div>
-      <div class="cal-legend mut">
-        <span><i class="cal-dot cal-green">&#10003;</i> Attended</span>
-        <span><i class="cal-dot cal-orange">&#9680;</i> Half attended</span>
-        <span><i class="cal-dot cal-red">&#10005;</i> Missed</span>
-        <span><i class="cal-dot cal-mass">MB</i> Mass bunk</span>
-        <span><i class="cal-dot cal-neutral"></i> Unmarked</span>
-        <span><i class="cal-dot cal-off"></i> Holiday / off</span>
-        <span><i class="cal-dot cal-neutral cal-today"></i> Today</span>
-      </div>
-    </div>`;
+    </aside>`;
   }
 
   function next7DaysHTML(S, overallBelow75) {
-    let html = `<h3>Next 7 days</h3>`;
+    let groups = "";
     for (let i = 0; i < 7; i++) {
       const date = addDays(today, i);
       const bl = getLecturesForDate(st.division, st.batch, date);
       const dc = dayColor(st.division, st.batch, date, st.marks);
-      html += `<h3 class="day-label">${label(date)}${date === today ? " (today)" : ""}</h3>`;
-      if (!bl.length) {
-        html += `<p class="mut">${dc.reason || "No lectures"}</p>`;
-      } else {
-        html += bl.map(b => card(b, S, false, overallBelow75)).join("");
-      }
+      const dayBody = !bl.length
+        ? `<div class="lec-empty">${dc.reason || "No lectures"}</div>`
+        : bl.map(b => card(b, S, false, overallBelow75)).join("");
+      groups += `<div class="day-group">
+        <h3 class="day-label">${label(date)}${date === today ? " (today)" : ""}</h3>
+        ${dayBody}
+      </div>`;
     }
-    html += `<p class="mut disclaimer">${DISCLAIMER}</p>`;
-    return html;
+    return `<section class="dash-next7">
+      <h2 class="section-heading">Next 7 days</h2>
+      <div class="panel list-panel">${groups}</div>
+      <p class="disclaimer">${DISCLAIMER}</p>
+    </section>`;
   }
 
   function sheetHTML(S, overallBelow75) {
@@ -331,29 +414,34 @@
     const heading = `${label(selectedDay)}${isToday ? " (today)" : ""}`;
 
     let content = isOverridden
-      ? `<p class="mut" style="margin:8px 0 4px">Revised schedule for this date (circular)</p>`
+      ? `<p class="sheet-note">Revised schedule for this date (circular)</p>`
       : "";
     if (!blocks.length) {
-      content += `<p class="mut" style="margin-top:10px">${dc.reason || "No lectures"}</p>`;
+      content += `<p class="mut">${dc.reason || "No lectures"}</p>`;
     } else {
-      const hasEnded = blocks.some(b => ended(b, today, nowH));
+      const endedBlocks = blocks.filter(b => ended(b, today, nowH));
+      const hasEnded = endedBlocks.length > 0;
+      const endedMarks = endedBlocks.map(b => mk(st.marks, b));
+      const wholeDayMark = hasEnded && endedMarks.every(x => x && x === endedMarks[0]) ? endedMarks[0] : null;
       const quick = hasEnded
-        ? `<div class="mut" style="margin-top:10px">Mark whole day:</div>
-           <div class="seg">${[["P", "Present"], ["A", "Absent"], ["M", "Mass bunk"]].map(([k, t]) =>
-             `<button type="button" data-day-mark="${k}">${t}</button>`
-           ).join("")}</div>`
+        ? `<div class="sheet-quick">
+             <div class="mut">Mark whole day</div>
+             <div class="seg">${[["P", "Present", "check"], ["A", "Absent", "cross"], ["M", "Mass bunk", "dash"]].map(([k, t, ico]) =>
+               `<button type="button" class="${wholeDayMark === k ? "on" : ""}" data-day-mark="${k}">${wholeDayMark === k ? svgIcon(ico, true) : ""}<span>${t}</span></button>`
+             ).join("")}</div>
+           </div>`
         : "";
       const note = isToday && blocks.some(b => !ended(b, today, nowH))
-        ? `<p class="mut">Lectures for today become markable once they end.</p>`
+        ? `<p class="sheet-note">Lectures for today become markable once they end.</p>`
         : "";
-      content += quick + note + blocks.map(b => card(b, S, true, overallBelow75)).join("") + `<p class="mut disclaimer">${DISCLAIMER}</p>`;
+      content += quick + note + `<div class="panel list-panel sheet-list">${blocks.map(b => card(b, S, true, overallBelow75)).join("")}</div><p class="disclaimer">${DISCLAIMER}</p>`;
     }
 
     return `<div class="overlay sheet-wrap">
       <div class="overlay-back" data-close-sheet="1"></div>
       <div class="sheet" role="dialog" aria-modal="true" aria-label="${heading}">
-        <div class="row">
-          <h2 style="margin:0">${heading}</h2>
+        <div class="row sheet-head">
+          <h2>${heading}</h2>
           <button type="button" class="icon-btn btn-primary" data-close-sheet="1">Done</button>
         </div>
         ${content}
@@ -372,24 +460,24 @@
       <div class="overlay-back"${canClose ? ' data-close-picker="1"' : ""}></div>
       <div class="modal" role="dialog" aria-modal="true" aria-label="Pick your division and batch">
         <div class="row">
-          <h2 style="margin:0">Pick your division &amp; batch</h2>
+          <h2>Pick your division &amp; batch</h2>
           ${canClose ? '<button type="button" class="icon-btn" data-close-picker="1">Close</button>' : ""}
         </div>
-        <p class="mut">Your timetable, lab, and tutorial slots depend on it.</p>
-        <div class="seg">${divKeys.map(x => `<button type="button" class="${activeDiv == x ? "on" : ""}" data-div="${x}">${x}</button>`).join("")}</div>
-        ${batches.length ? `<div class="seg">${batches.map(x => `<button type="button" class="${st.division === activeDiv && st.batch === x ? "on" : ""}" data-b="${x}">${x}</button>`).join("")}</div>` : ""}
+        <p class="modal-copy">Your timetable, lab, and tutorial slots depend on it.</p>
+        <div class="seg seg-picker">${divKeys.map(x => `<button type="button" class="${activeDiv == x ? "on" : ""}" data-div="${x}">${x}</button>`).join("")}</div>
+        ${batches.length ? `<div class="seg seg-picker">${batches.map(x => `<button type="button" class="${st.division === activeDiv && st.batch === x ? "on" : ""}" data-b="${x}">${x}</button>`).join("")}</div>` : ""}
       </div>
     </div>`;
   }
 
   function welcomeCardHTML() {
     if (st.welcomeDismissed) return "";
-    return `<div class="card welcome-card">
+    return `<div class="panel welcome-card">
       <div class="row">
-        <b>Bunk smart, not blind</b>
-        <button type="button" class="icon-btn btn-primary" data-dismiss="1" aria-label="Dismiss welcome card">Got it</button>
+        <b class="welcome-title">Bunk smart, not blind</b>
+        <button type="button" class="icon-btn" data-dismiss="1" aria-label="Dismiss welcome card">Got it</button>
       </div>
-      <p class="mut" style="margin:6px 0 0">Tap any day on this website's calendar to mark what you've attended so your numbers stay real.</p>
+      <p class="welcome-copy">Tap any day on this website's calendar to mark what you've attended so your numbers stay real.</p>
     </div>`;
   }
 
@@ -411,47 +499,80 @@
     tick();
     const app = $("#app");
     const chipLabel = st.division && st.batch ? `SY Comp-${st.division}, ${st.batch}` : "Pick division &amp; batch";
-    const header = `<header><h1>LetsBunk</h1><button type="button" class="chip" data-open-picker="1">${chipLabel}</button></header>`;
+    const header = `<header><h1 class="wordmark">LetsBunk</h1><button type="button" class="chip" data-open-picker="1">${chipLabel}</button></header>`;
 
     let body = noticesHTML() + welcomeCardHTML();
     let S = {};
-    let ov = { below75: false };
+    let ov = { below75: false, held: 0 };
+    let didAnimateHero = false;
 
     if (st.division && st.batch) {
       S = stats(st.division, st.batch, st.marks, today, nowH);
       ov = overallStats(S);
 
+      const exactPct = ov.held ? Math.min(100, (100 * ov.att) / ov.held).toFixed(2) : "0";
+      const animateHero = ov.held > 0 && !heroAnimated;
+      if (animateHero) didAnimateHero = true;
+
+      let statusBlock = "";
       if (ov.below75) {
-        body += `<p class="note note-bad">Your overall attendance is below 75%, so it's not safe to bunk anything right now.</p>`;
+        statusBlock = `<p class="hero-status is-bad"><span class="status-dot" aria-hidden="true"></span><span>Your overall attendance is below 75%, so it's not safe to bunk anything right now.</span></p>
+          <p class="hero-skip">Lecture hours you can still skip: <b>None right now</b>.</p>`;
+      } else if (ov.held) {
+        statusBlock = `<p class="hero-skip">You can still skip up to about <b>${ov.skip}</b> lecture hour${ov.skip === 1 ? "" : "s"} right now, spread across subjects.</p>`;
+      } else {
+        statusBlock = `<p class="hero-skip mut">No lectures have been held yet.</p>`;
       }
 
-      const skipLine = ov.below75
-        ? `<p class="hero-skip">Lecture hours you can still skip: <b>None right now</b>.</p>`
-        : ov.held
-          ? `<p class="hero-skip">You can still skip up to about <b>${ov.skip}</b> lecture hour${ov.skip === 1 ? "" : "s"} right now, spread across subjects.</p>`
-          : "";
-
       const unmLine = ov.unm
-        ? `<p class="hero-unm mut">${ov.unm} unmarked lecture${ov.unm === 1 ? "" : "s"} count${ov.unm === 1 ? "s" : ""} as missed. Marking ${ov.unm === 1 ? "it" : "them"} may raise this.</p>`
+        ? `<p class="hero-unm">${ov.unm} unmarked lecture${ov.unm === 1 ? "" : "s"} count${ov.unm === 1 ? "s" : ""} as missed. Marking ${ov.unm === 1 ? "it" : "them"} may raise this.</p>`
         : "";
 
-      const leftCol = `<section class="card hero-card">
-        <div class="eyebrow">Overall attendance</div>
+      const heroPanel = `<section class="panel panel-shadow hero-panel">
+        <div class="sub-heading">Overall attendance</div>
         <div class="big${ov.held ? "" : " big-empty"}">${ov.held ? ov.pct + "%" : "No data yet"}</div>
-        <div class="mut">${ov.held ? ov.att + " of " + ov.held + " lectures held (mass bunks excluded)" : "No lectures have been held yet"}</div>
+        <div class="hero-meter-wrap" aria-hidden="true">
+          <div class="meter-track meter-hero">
+            <div class="meter-fill${ov.below75 ? " is-bad" : ""}${animateHero ? " animate-once" : ""}" style="width: ${exactPct}%"></div>
+            <span class="meter-tick" style="left: 75%"></span>
+          </div>
+          <div class="meter-marker-row">
+            <span class="meter-chip">75%</span>
+          </div>
+        </div>
+        ${statusBlock}
         ${unmLine}
-        ${skipLine}
-      </section>
-      <h3>Subjects, tightest first</h3>${subjHTML(S)}`;
-
-      const rightCol = calendarHTML() + next7DaysHTML(S, ov.below75);
-      body += `<div class="dash-grid"><div class="col-left">${leftCol}</div><div class="col-right">${rightCol}</div></div>`;
-    } else {
-      body += `<section class="card hero-card">
-        <div class="eyebrow">Overall attendance</div>
-        <div class="big big-empty">&mdash;</div>
-        <div class="mut">Pick your division and batch to see your attendance and timetable.</div>
+        <div class="hero-figures">
+          <div class="hero-fig">
+            <span class="fig-num">${ov.att}</span>
+            <span class="fig-lbl">Lectures attended</span>
+          </div>
+          <div class="hero-fig">
+            <span class="fig-num">${ov.held}</span>
+            <span class="fig-lbl">Lectures held</span>
+          </div>
+          <div class="hero-fig">
+            <span class="fig-num">${ov.unm}</span>
+            <span class="fig-lbl">Unmarked</span>
+          </div>
+        </div>
+        <p class="hero-note">Mass bunks excluded.</p>
       </section>`;
+
+      body += `<div class="dash-grid">
+        ${heroPanel}
+        ${calendarHTML()}
+        ${next7DaysHTML(S, ov.below75)}
+        ${subjHTML(S)}
+      </div>`;
+    } else {
+      body += `<div class="dash-single">
+        <section class="panel panel-shadow hero-panel">
+          <div class="sub-heading">Overall attendance</div>
+          <div class="big big-empty">&mdash;</div>
+          <div class="mut">Pick your division and batch to see your attendance and timetable.</div>
+        </section>
+      </div>`;
     }
 
     const saveLine = saveError
@@ -460,9 +581,10 @@
         ? "Saved on this device at " + formatTimeHM(st.savedAt)
         : "Saved on this device only.";
 
-    const footer = `<footer class="mut">You need 75% in every subject. Student Chapter Activity (Sat 2 to 5) isn't tracked yet. ${saveLine}</footer>`;
+    const footer = `<footer>You need 75% in every subject. Student Chapter Activity (Sat 2 to 5) isn't tracked yet. ${saveLine}</footer>`;
 
     app.innerHTML = header + body + footer + sheetHTML(S, ov.below75) + pickerHTML();
+    if (didAnimateHero) heroAnimated = true;
   }
 
   document.addEventListener("click", e => {
