@@ -386,32 +386,6 @@
     return best;
   }
 
-  function toBase64Url(str) {
-    if (typeof Buffer === "function") {
-      return Buffer.from(str, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    }
-    const bytes = new TextEncoder().encode(str);
-    let bin = "";
-    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  }
-
-  function fromBase64Url(b64) {
-    const norm = b64.replace(/-/g, "+").replace(/_/g, "/");
-    const padded = norm + "=".repeat((4 - (norm.length % 4)) % 4);
-    if (typeof Buffer === "function") {
-      return Buffer.from(padded, "base64").toString("utf8");
-    }
-    const bin = atob(padded);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return new TextDecoder().decode(bytes);
-  }
-
-  function encodeBackup(state) {
-    return "LB2:" + toBase64Url(serializeState(state));
-  }
-
   function markDivAndDate(key) {
     const parts = String(key).split("|");
     if (parts.length === 4) {
@@ -458,28 +432,6 @@
     return { state: nextState, cleared, didClear };
   }
 
-  function decodeBackup(input) {
-    if (typeof input !== "string" || !input.trim()) {
-      return { ok: false, error: "empty" };
-    }
-    const trimmed = input.trim();
-    let jsonText = trimmed;
-    if (trimmed.indexOf("LB2:") === 0) {
-      try {
-        jsonText = fromBase64Url(trimmed.slice(4).replace(/\s+/g, ""));
-      } catch (e) {
-        return { ok: false, error: "invalid_code" };
-      }
-    }
-    const parsed = parseState(jsonText);
-    if (!parsed.ok) return { ok: false, error: parsed.error };
-    return {
-      ok: true,
-      state: parsed.state,
-      markCount: Object.keys(parsed.state.marks).length
-    };
-  }
-
   const LOGIC = {
     pad,
     D,
@@ -504,9 +456,7 @@
     mergeBySavedAt,
     migrateLegacyEntries,
     applyOverrideClearMigration,
-    overrideFor,
-    encodeBackup,
-    decodeBackup
+    overrideFor
   };
 
   if (typeof module === "object" && module.exports) {

@@ -26,9 +26,7 @@ const {
   parseState,
   mergeBySavedAt,
   migrateLegacyEntries,
-  applyOverrideClearMigration,
-  encodeBackup,
-  decodeBackup
+  applyOverrideClearMigration
 } = LOGIC;
 
 let passed = 0;
@@ -606,14 +604,11 @@ test("one-time override migration clears only target division-date pairs, backs 
   assert.equal(cleanUser.state.overridesCleared, true);
   assert.equal(cleanUser.state.overrideNotice, false);
 
-  // Round-trips cleanly through serializeState/parseState and encodeBackup/decodeBackup
+  // Round-trips cleanly through serializeState/parseState
   const roundTrip = parseState(serializeState(first.state));
   assert.equal(roundTrip.ok, true);
   assert.equal(roundTrip.state.overridesCleared, true);
   assert.equal(roundTrip.state.overrideNotice, true);
-  const backupRoundTrip = decodeBackup(encodeBackup(first.state));
-  assert.equal(backupRoundTrip.ok, true);
-  assert.equal(backupRoundTrip.state.overridesCleared, true);
 });
 
 console.log(`All ${passed} tests passed.`);

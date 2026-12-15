@@ -22,9 +22,7 @@
     mergeBySavedAt,
     migrateLegacyEntries,
     applyOverrideClearMigration,
-    overrideFor,
-    encodeBackup,
-    decodeBackup
+    overrideFor
   } = window.LetsBunkLogic;
 
   const MONTHS = ["2026-12", "2027-01", "2027-02", "2027-03", "2027-04"];
@@ -49,11 +47,6 @@
   let corruptNotice = null;
   let persistRequested = false;
   let mutatedAfterBoot = false;
-
-  let backupCode = "";
-  let backupStatus = "";
-  let restoreOpen = false;
-  let restoreText = "";
 
   function clampMonth(ym) {
     if (ym < MONTHS[0]) return MONTHS[0];
@@ -385,67 +378,8 @@
         <p class="mut">Your timetable, lab, and tutorial slots depend on it.</p>
         <div class="seg">${divKeys.map(x => `<button type="button" class="${activeDiv == x ? "on" : ""}" data-div="${x}">${x}</button>`).join("")}</div>
         ${batches.length ? `<div class="seg">${batches.map(x => `<button type="button" class="${st.division === activeDiv && st.batch === x ? "on" : ""}" data-b="${x}">${x}</button>`).join("")}</div>` : ""}
-        <button type="button" class="link-btn" data-open-restore="1">Restore from a backup instead</button>
       </div>
     </div>`;
-  }
-
-  function restorePreviewHTML(text) {
-    if (!text.trim()) {
-      return `<p class="mut" style="margin-top:10px">Paste a backup code or upload a <code>letsbunk-backup.json</code> file.</p>`;
-    }
-    const res = decodeBackup(text);
-    if (!res.ok) {
-      return `<p class="sub-warn" style="margin-top:10px">That doesn't look like a valid LetsBunk backup. Check that you pasted the complete code or file.</p>`;
-    }
-    const s = res.state;
-    const savedInfo = s.savedAt ? ` (saved ${new Date(s.savedAt).toLocaleString("en-IN")})` : "";
-    return `<div class="restore-summary">
-      <div><b>Division:</b> ${s.division || "Not set"} &middot; <b>Batch:</b> ${s.batch || "Not set"}</div>
-      <div style="margin-top:4px"><b>Marked lectures:</b> ${res.markCount}${savedInfo}</div>
-      <p class="mut" style="margin:8px 0 10px">Replacing your current data on this device cannot be undone.</p>
-      <div class="seg">
-        <button type="button" class="icon-btn" data-close-restore="1">Cancel</button>
-        <button type="button" class="icon-btn btn-primary" data-confirm-restore="1">Confirm &amp; restore</button>
-      </div>
-    </div>`;
-  }
-
-  function restoreModalHTML() {
-    if (!restoreOpen) return "";
-    return `<div class="overlay">
-      <div class="overlay-back" data-close-restore="1"></div>
-      <div class="modal" role="dialog" aria-modal="true" aria-label="Restore backup">
-        <div class="row">
-          <h2 style="margin:0">Restore backup</h2>
-          <button type="button" class="icon-btn" data-close-restore="1">Close</button>
-        </div>
-        <p class="mut">Paste your backup code or upload <code>letsbunk-backup.json</code>.</p>
-        <textarea id="restore-input" class="code-box" rows="4" placeholder="Paste LB2:... backup code or JSON here"></textarea>
-        <label class="icon-btn file-btn">
-          Choose backup file
-          <input type="file" id="restore-file" accept=".json,application/json,text/plain">
-        </label>
-        <div id="restore-preview">${restorePreviewHTML(restoreText)}</div>
-      </div>
-    </div>`;
-  }
-
-  function backupCardHTML() {
-    const codeBlock = backupCode
-      ? `<p class="backup-status">${backupStatus}</p><textarea class="code-box" rows="2" readonly aria-label="Backup code">${backupCode}</textarea>`
-      : "";
-    return `<section class="card backup-card" aria-label="Backup and restore">
-      <div class="row">
-        <b>Backup &amp; restore</b>
-        <div class="backup-btns">
-          <button type="button" class="icon-btn" data-backup="1">Backup</button>
-          <button type="button" class="icon-btn" data-open-restore="1">Restore</button>
-        </div>
-      </div>
-      ${codeBlock}
-      <p class="mut backup-hint">Make a backup now and then — browsers can clear site data if you don't visit for a week.</p>
-    </section>`;
   }
 
   function welcomeCardHTML() {
@@ -520,8 +454,6 @@
       </section>`;
     }
 
-    body += backupCardHTML();
-
     const saveLine = saveError
       ? "Not saved on this device (storage blocked)."
       : st.savedAt
@@ -530,66 +462,14 @@
 
     const footer = `<footer class="mut">You need 75% in every subject. Student Chapter Activity (Sat 2 to 5) isn't tracked yet. ${saveLine}</footer>`;
 
-    app.innerHTML = header + body + footer + sheetHTML(S, ov.below75) + pickerHTML() + restoreModalHTML();
-    const restoreEl = $("#restore-input");
-    if (restoreEl && restoreEl.value !== restoreText) restoreEl.value = restoreText;
-  }
-
-  async function doBackup() {
-    const code = encodeBackup(st);
-    const json = serializeState(st);
-    backupCode = code;
-
-    let copied = false;
-    try {
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-        await navigator.clipboard.writeText(code);
-        copied = true;
-      }
-    } catch (e) {}
-
-    if (!copied) {
-      try {
-        const ta = document.createElement("textarea");
-        ta.value = code;
-        ta.setAttribute("readonly", "");
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.select();
-        copied = document.execCommand("copy");
-        document.body.removeChild(ta);
-      } catch (e) {}
-    }
-
-    try {
-      const blob = new Blob([json], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "letsbunk-backup.json";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (e) {}
-
-    backupStatus = copied
-      ? "Backup code copied to clipboard and letsbunk-backup.json downloaded."
-      : "Downloaded letsbunk-backup.json. Copy the backup code below:";
-    render();
+    app.innerHTML = header + body + footer + sheetHTML(S, ov.below75) + pickerHTML();
   }
 
   document.addEventListener("click", e => {
-    const t = e.target.closest("[data-open-picker],[data-close-picker],[data-div],[data-b],[data-dismiss],[data-dismiss-override],[data-dismiss-corrupt],[data-dismiss-save-err],[data-cal-nav],[data-day],[data-close-sheet],[data-day-mark],[data-m],[data-backup],[data-open-restore],[data-close-restore],[data-confirm-restore]");
+    const t = e.target.closest("[data-open-picker],[data-close-picker],[data-div],[data-b],[data-dismiss],[data-dismiss-override],[data-dismiss-corrupt],[data-dismiss-save-err],[data-cal-nav],[data-day],[data-close-sheet],[data-day-mark],[data-m]");
     if (!t) return;
     e.preventDefault();
     const d = t.dataset;
-
-    if (d.backup) {
-      doBackup();
-      return;
-    }
 
     let shouldSave = false;
     let isMarkAction = false;
@@ -659,62 +539,15 @@
       mutatedAfterBoot = true;
       shouldSave = true;
       isMarkAction = true;
-    } else if (d.openRestore) {
-      restoreOpen = true;
-      pickerOpen = false;
-      restoreText = "";
-    } else if (d.closeRestore) {
-      restoreOpen = false;
-      if (!st.division || !st.batch) pickerOpen = true;
-    } else if (d.confirmRestore) {
-      const res = decodeBackup(restoreText);
-      if (res.ok) {
-        const mig = runOverrideMigration(res.state);
-        st = mig.state;
-        calMonth = st.calMonth ? clampMonth(st.calMonth) : clampMonth(today.slice(0, 7));
-        restoreOpen = false;
-        selectedDay = null;
-        corruptNotice = null;
-        pickerOpen = !(st.division && st.batch);
-        pickerDiv = st.division;
-        mutatedAfterBoot = true;
-        shouldSave = true;
-      }
     }
 
     if (shouldSave) save({ isMark: isMarkAction });
     render();
   });
 
-  document.addEventListener("input", e => {
-    if (e.target && e.target.id === "restore-input") {
-      restoreText = e.target.value;
-      const prev = $("#restore-preview");
-      if (prev) prev.innerHTML = restorePreviewHTML(restoreText);
-    }
-  });
-
-  document.addEventListener("change", e => {
-    if (e.target && e.target.id === "restore-file" && e.target.files && e.target.files[0]) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        restoreText = String(reader.result || "");
-        const inp = $("#restore-input");
-        if (inp) inp.value = restoreText;
-        const prev = $("#restore-preview");
-        if (prev) prev.innerHTML = restorePreviewHTML(restoreText);
-      };
-      reader.readAsText(e.target.files[0]);
-    }
-  });
-
   document.addEventListener("keydown", e => {
     if (e.key === "Escape") {
-      if (restoreOpen) {
-        restoreOpen = false;
-        if (!st.division || !st.batch) pickerOpen = true;
-        render();
-      } else if (selectedDay) {
+      if (selectedDay) {
         selectedDay = null;
         render();
       } else if (pickerOpen && st.division && st.batch) {
@@ -853,9 +686,9 @@
         return;
       }
 
-      corruptNotice = `Saved data in this browser couldn't be read (raw copy kept in ${corruptKey}). Restore a backup below or pick your division and batch.`;
+      corruptNotice = `Saved data in this browser couldn't be read (raw copy kept in ${corruptKey}). Pick your division and batch to start fresh.`;
       calMonth = clampMonth(today.slice(0, 7));
-      pickerOpen = false; // Let user see the corrupt notice and Restore option directly.
+      pickerOpen = false;
       render();
       return;
     }
