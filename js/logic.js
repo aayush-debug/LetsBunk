@@ -5,8 +5,9 @@
     ? require("./data.js")
     : root.LetsBunkData;
 
-  const { START, LAST, OFF_R, DIVS } = DATA;
+  const { START, LAST, OFF_R, DIVS, SCHEDULE_OVERRIDES } = DATA;
   const VALID_MONTHS = ["2026-12", "2027-01", "2027-02", "2027-03", "2027-04"];
+  const OVERRIDE_CLEAR_PAIRS = new Set(["B|2026-12-10", "A|2026-12-11", "C|2026-12-11"]);
 
   const pad = n => String(n).padStart(2, "0");
   const D = s => new Date(s + "T00:00:00Z");
@@ -36,7 +37,17 @@
     }
   }
 
-  function blocksOn(div, batch, date) {
+  function overrideFor(div, date) {
+    if (date < START || date > LAST || OFF[date]) return null;
+    const d = D(date);
+    const wd = d.getUTCDay();
+    if (wd === 0) return null;
+    if (wd === 6 && Math.ceil(d.getUTCDate() / 7) > 4) return null;
+    const byDate = SCHEDULE_OVERRIDES && SCHEDULE_OVERRIDES[date];
+    return (byDate && byDate[div]) || null;
+  }
+
+  function blocksOn(div, batch, date, opts) {
     if (date < START || date > LAST || OFF[date]) return [];
     const divData = DIVS[div];
     if (!divData) return [];
@@ -46,11 +57,15 @@
     const d = D(date);
     const wd = d.getUTCDay();
     if (wd === 0) return [];
+    if (wd === 6 && Math.ceil(d.getUTCDate() / 7) > 4) return [];
 
+    const useOverrides = !opts || opts.useOverrides !== false;
+    const ov = useOverrides ? overrideFor(div, date) : null;
     let t;
-    if (wd === 6) {
+    if (ov) {
+      t = ov;
+    } else if (wd === 6) {
       const n = Math.ceil(d.getUTCDate() / 7);
-      if (n > 4) return [];
       t = [...divData.sat, ...(n % 2 ? divData.sat13 : divData.sat24)];
     } else {
       t = divData.tt[wd] || [];
@@ -64,6 +79,7 @@
         h,
         sub,
         fac,
+        override: !!ov,
         ids: Array.from({ length: h }, (_, i) => div + "|" + batch + "|" + date + "|" + (s + i))
       };
     });
@@ -105,7 +121,7 @@
 
   // Per-subject numbers. Each hour = 1 lecture, labs = 2. Mass-bunked lectures are dropped from the total.
   // Unmarked past lectures count as missed until the student marks them.
-  function stats(div, batch, marks, today, nowH) {
+  function stats(div, batch, marks, today, nowH, opts) {
     if (today === undefined || nowH === undefined) {
       const info = nowInfo();
       if (today === undefined) today = info.today;
@@ -114,7 +130,7 @@
     const mMap = marks || {};
     const S = {};
     for (let d = START; d <= LAST; d = addDays(d, 1)) {
-      for (const b of blocksOn(div, batch, d)) {
+      for (const b of blocksOn(div, batch, d, opts)) {
         const s = (S[b.sub] ??= { sub: b.sub, total: 0, att: 0, miss: 0, unm: 0, mass: 0, held: 0 });
         const m = mk(mMap, b);
         if (m === "M") {
@@ -221,7 +237,9 @@
       marks: {},
       welcomeDismissed: false,
       calMonth: null,
-      savedAt: 0
+      savedAt: 0,
+      overridesCleared: false,
+      overrideNotice: false
     };
   }
 
@@ -262,6 +280,8 @@
     if (rawDiv && DIVS[rawDiv]) st.division = rawDiv;
     if (typeof raw.batch === "string") st.batch = raw.batch;
     if (typeof raw.welcomeDismissed === "boolean") st.welcomeDismissed = raw.welcomeDismissed;
+    if (typeof raw.overridesCleared === "boolean") st.overridesCleared = raw.overridesCleared;
+    if (typeof raw.overrideNotice === "boolean") st.overrideNotice = raw.overrideNotice;
 
     const rawMonth = typeof raw.calMonth === "string" ? raw.calMonth : (typeof raw.month === "string" ? raw.month : null);
     if (rawMonth && VALID_MONTHS.includes(rawMonth)) st.calMonth = rawMonth;
@@ -302,7 +322,9 @@
       marks: clean.marks,
       welcomeDismissed: clean.welcomeDismissed,
       calMonth: clean.calMonth,
-      savedAt: clean.savedAt
+      savedAt: clean.savedAt,
+      overridesCleared: clean.overridesCleared,
+      overrideNotice: clean.overrideNotice
     });
   }
 
@@ -390,6 +412,52 @@
     return "LB2:" + toBase64Url(serializeState(state));
   }
 
+  function markDivAndDate(key) {
+    const parts = String(key).split("|");
+    if (parts.length === 4) {
+      return { div: parts[0], date: parts[2] };
+    }
+    if (parts.length === 3) {
+      const batch = parts[0];
+      const guess = batch && batch[0];
+      const div = DIVS[guess] && DIVS[guess].batches.includes(batch) ? guess : "B";
+      return { div, date: parts[1] };
+    }
+    return null;
+  }
+
+  // One-time migration: clears marks on overridden circular dates (Div B 2026-12-10; Div A & C 2026-12-11)
+  // before returning them in `cleared` for backup under CLEARED_OVERRIDES_KEY.
+  function applyOverrideClearMigration(rawOrState) {
+    const state = migrateState(rawOrState);
+    if (state.overridesCleared) {
+      return { state, cleared: {}, didClear: false };
+    }
+    const rawMarks = (rawOrState && typeof rawOrState.marks === "object" && !Array.isArray(rawOrState.marks))
+      ? rawOrState.marks
+      : state.marks;
+
+    const cleared = {};
+    const kept = {};
+    for (const [k, v] of Object.entries(rawMarks || {})) {
+      const info = markDivAndDate(k);
+      if (info && OVERRIDE_CLEAR_PAIRS.has(info.div + "|" + info.date)) {
+        cleared[k] = v;
+      } else {
+        kept[k] = v;
+      }
+    }
+
+    const didClear = Object.keys(cleared).length > 0;
+    const nextState = migrateState({
+      ...state,
+      marks: kept,
+      overridesCleared: true,
+      overrideNotice: state.overrideNotice || didClear
+    });
+    return { state: nextState, cleared, didClear };
+  }
+
   function decodeBackup(input) {
     if (typeof input !== "string" || !input.trim()) {
       return { ok: false, error: "empty" };
@@ -435,6 +503,8 @@
     parseState,
     mergeBySavedAt,
     migrateLegacyEntries,
+    applyOverrideClearMigration,
+    overrideFor,
     encodeBackup,
     decodeBackup
   };

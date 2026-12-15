@@ -30,6 +30,22 @@ All schedule and calendar constants live in [js/data.js](js/data.js):
   - Three name strings apply to batches 1, 2, 3 in order (e.g. `[10, 2, "OS Lab|SHC", "WP Lab|RAF", "AM-IV Tuts|ASM"]`).
   - Each name uses `"Subject|Faculty"`.
 
+## Adding a one-off schedule change
+
+When a college circular revises the timetable for specific dates and divisions, add an entry to `SCHEDULE_OVERRIDES` in [js/data.js](js/data.js):
+
+```js
+const SCHEDULE_OVERRIDES = {
+  "2026-12-10": {
+    B: [[11, 1, "DAA|-"], [12, 1, "EN|-"], [14, 1, "CGVR|-"], [15, 1, "AM-IV|-"]]
+  }
+};
+```
+
+- Keys are exact `"YYYY-MM-DD"` dates, mapped to division keys (`A`, `B`, `C`).
+- An override replaces that entire day's usual timetable for **all batches** of that division only; other divisions and all unlisted dates follow the usual timetable.
+- Use `[startHour24, hours, "Subject|Faculty"]` (use `"-"` if faculty isn't given, omit breaks, and reuse existing subject names like `"AM-IV"`).
+
 ## Running Locally
 
 - **Double-click:** Open `index.html` directly in your browser (works over `file://` with no server or ES modules).

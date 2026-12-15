@@ -5,6 +5,7 @@
   const LAST = "2027-04-02";
   const KEY = "letsbunk:v2";
   const LEGACY_KEYS = ["bunkmaster.v1", "letsbunk.v1"];
+  const CLEARED_OVERRIDES_KEY = "letsbunk:cleared-overrides";
 
   // Non-lecture days from the term calendar (red cells in Dec, blackened cells + IA/exam days in Jan-Apr).
   const OFF_R = [
@@ -71,7 +72,20 @@
     }
   };
 
-  const DATA = { START, LAST, KEY, LEGACY_KEYS, OFF_R, SAT, DIVS };
+  // One-off date-specific schedule overrides from college circulars.
+  // Format: { "YYYY-MM-DD": { A|B|C: [[startHour24, hours, "Subject|Faculty"], ...] } }.
+  // Replaces the full day for every batch of the listed division only; breaks are omitted and "-" hides faculty.
+  const SCHEDULE_OVERRIDES = {
+    "2026-12-10": {
+      B: [[11, 1, "DAA|-"], [12, 1, "EN|-"], [14, 1, "CGVR|-"], [15, 1, "AM-IV|-"]]
+    },
+    "2026-12-11": {
+      A: [[11, 1, "AM-IV|-"], [12, 1, "DAA|-"], [13, 1, "CGVR|-"]],
+      C: [[11, 1, "DAA|-"], [12, 1, "AM-IV|-"], [14, 1, "CGVR|-"], [15, 1, "EN|-"]]
+    }
+  };
+
+  const DATA = { START, LAST, KEY, LEGACY_KEYS, CLEARED_OVERRIDES_KEY, OFF_R, SAT, DIVS, SCHEDULE_OVERRIDES };
   if (typeof module === "object" && module.exports) {
     module.exports = DATA;
   } else {

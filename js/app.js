@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const { KEY, LEGACY_KEYS, DIVS } = window.LetsBunkData;
+  const { KEY, LEGACY_KEYS, CLEARED_OVERRIDES_KEY, DIVS } = window.LetsBunkData;
   const {
     pad,
     D,
@@ -21,6 +21,8 @@
     parseState,
     mergeBySavedAt,
     migrateLegacyEntries,
+    applyOverrideClearMigration,
+    overrideFor,
     encodeBackup,
     decodeBackup
   } = window.LetsBunkLogic;
@@ -332,11 +334,14 @@
     const blocks = blocksOn(st.division, st.batch, selectedDay);
     const dc = dayColor(st.division, st.batch, selectedDay, st.marks);
     const isToday = selectedDay === today;
+    const isOverridden = !!overrideFor(st.division, selectedDay);
     const heading = `${label(selectedDay)}${isToday ? " (today)" : ""}`;
 
-    let content = "";
+    let content = isOverridden
+      ? `<p class="mut" style="margin:8px 0 4px">Revised schedule for this date (circular)</p>`
+      : "";
     if (!blocks.length) {
-      content = `<p class="mut" style="margin-top:10px">${dc.reason || "No lectures"}</p>`;
+      content += `<p class="mut" style="margin-top:10px">${dc.reason || "No lectures"}</p>`;
     } else {
       const hasEnded = blocks.some(b => ended(b, today, nowH));
       const quick = hasEnded
@@ -348,7 +353,7 @@
       const note = isToday && blocks.some(b => !ended(b, today, nowH))
         ? `<p class="mut">Lectures for today become markable once they end.</p>`
         : "";
-      content = quick + note + blocks.map(b => card(b, S, true, overallBelow75)).join("") + `<p class="mut disclaimer">${DISCLAIMER}</p>`;
+      content += quick + note + blocks.map(b => card(b, S, true, overallBelow75)).join("") + `<p class="mut disclaimer">${DISCLAIMER}</p>`;
     }
 
     return `<div class="overlay sheet-wrap">
@@ -456,6 +461,9 @@
 
   function noticesHTML() {
     let html = "";
+    if (st.overrideNotice) {
+      html += `<div class="note"><div class="row"><span>The schedule for Thu 10 Dec (Div B) and Fri 11 Dec (Div A and C) was corrected, so those days were cleared. Please mark them again.</span><button type="button" class="icon-btn" data-dismiss-override="1">Dismiss</button></div></div>`;
+    }
     if (corruptNotice) {
       html += `<div class="note note-bad"><div class="row"><span>${corruptNotice}</span><button type="button" class="icon-btn" data-dismiss-corrupt="1">Dismiss</button></div></div>`;
     }
@@ -573,7 +581,7 @@
   }
 
   document.addEventListener("click", e => {
-    const t = e.target.closest("[data-open-picker],[data-close-picker],[data-div],[data-b],[data-dismiss],[data-dismiss-corrupt],[data-dismiss-save-err],[data-cal-nav],[data-day],[data-close-sheet],[data-day-mark],[data-m],[data-backup],[data-open-restore],[data-close-restore],[data-confirm-restore]");
+    const t = e.target.closest("[data-open-picker],[data-close-picker],[data-div],[data-b],[data-dismiss],[data-dismiss-override],[data-dismiss-corrupt],[data-dismiss-save-err],[data-cal-nav],[data-day],[data-close-sheet],[data-day-mark],[data-m],[data-backup],[data-open-restore],[data-close-restore],[data-confirm-restore]");
     if (!t) return;
     e.preventDefault();
     const d = t.dataset;
@@ -604,6 +612,10 @@
       }
     } else if (d.dismiss) {
       st.welcomeDismissed = true;
+      mutatedAfterBoot = true;
+      shouldSave = true;
+    } else if (d.dismissOverride) {
+      st.overrideNotice = false;
       mutatedAfterBoot = true;
       shouldSave = true;
     } else if (d.dismissCorrupt) {
@@ -657,7 +669,8 @@
     } else if (d.confirmRestore) {
       const res = decodeBackup(restoreText);
       if (res.ok) {
-        st = res.state;
+        const mig = runOverrideMigration(res.state);
+        st = mig.state;
         calMonth = st.calMonth ? clampMonth(st.calMonth) : clampMonth(today.slice(0, 7));
         restoreOpen = false;
         selectedDay = null;
@@ -745,6 +758,28 @@
   });
   setInterval(checkClock, 60 * 1000);
 
+  function backupClearedOverrides(cleared) {
+    if (!cleared || !Object.keys(cleared).length) return;
+    try {
+      let existing = {};
+      const raw = localStorage.getItem(CLEARED_OVERRIDES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.marks === "object" && parsed.marks) existing = parsed.marks;
+      }
+      localStorage.setItem(CLEARED_OVERRIDES_KEY, JSON.stringify({
+        clearedAt: Date.now(),
+        marks: { ...existing, ...cleared }
+      }));
+    } catch (e) {}
+  }
+
+  function runOverrideMigration(candidate) {
+    const mig = applyOverrideClearMigration(candidate);
+    if (mig.didClear) backupClearedOverrides(mig.cleared);
+    return mig;
+  }
+
   async function boot() {
     tick();
 
@@ -758,26 +793,39 @@
     if (lsRaw) {
       const parsed = parseState(lsRaw);
       if (parsed.ok) {
-        st = parsed.state;
+        const lsMig = runOverrideMigration(parsed.state);
+        st = lsMig.state;
         calMonth = st.calMonth ? clampMonth(st.calMonth) : clampMonth(today.slice(0, 7));
         pickerOpen = !(st.division && st.batch);
         pickerDiv = st.division;
+        if (lsMig.didClear || !parsed.state.overridesCleared) {
+          save({ keepTimestamp: !lsMig.didClear });
+        }
         // Render immediately so returning users never see the picker or an empty dashboard.
         render();
 
         const idbState = await idbGetWithTimeout(500);
         if (!mutatedAfterBoot) {
           if (idbState) {
-            const best = mergeBySavedAt(st, idbState);
-            if (best && best !== st && best.savedAt > st.savedAt) {
+            const idbMig = runOverrideMigration(idbState);
+            const best = mergeBySavedAt(st, idbMig.state);
+            const idbWon = best && (best.savedAt > st.savedAt || (best.savedAt === st.savedAt && Object.keys(best.marks).length > Object.keys(st.marks).length));
+            if (idbWon) {
               st = best;
+              if (lsMig.didClear || idbMig.didClear) st.overrideNotice = true;
               calMonth = st.calMonth ? clampMonth(st.calMonth) : calMonth;
               pickerOpen = !(st.division && st.batch);
               pickerDiv = st.division;
-              writeLocalStorage(serializeState(st));
+              save({ keepTimestamp: !idbMig.didClear });
               render();
-            } else if (!idbState.savedAt || st.savedAt > idbState.savedAt) {
-              idbSet(JSON.parse(serializeState(st)));
+            } else if (idbMig.didClear || !idbState.overridesCleared || !idbState.savedAt || st.savedAt > idbState.savedAt) {
+              if (idbMig.didClear && !st.overrideNotice) {
+                st.overrideNotice = true;
+                save({ keepTimestamp: false });
+                render();
+              } else {
+                idbSet(JSON.parse(serializeState(st)));
+              }
             }
           } else {
             idbSet(JSON.parse(serializeState(st)));
@@ -794,12 +842,13 @@
 
       const idbState = await idbGetWithTimeout(500);
       if (idbState) {
-        st = idbState;
+        const mig = runOverrideMigration(idbState);
+        st = mig.state;
         calMonth = st.calMonth ? clampMonth(st.calMonth) : clampMonth(today.slice(0, 7));
         pickerOpen = !(st.division && st.batch);
         pickerDiv = st.division;
         corruptNotice = `Saved data in this browser couldn't be read (raw copy kept in ${corruptKey}), so LetsBunk restored your marks from the local mirror.`;
-        save({ keepTimestamp: true });
+        save({ keepTimestamp: !mig.didClear });
         render();
         return;
       }
@@ -814,11 +863,12 @@
     // No "letsbunk:v2" in localStorage: check IndexedDB mirror before showing anything.
     const idbState = await idbGetWithTimeout(500);
     if (idbState) {
-      st = idbState;
+      const mig = runOverrideMigration(idbState);
+      st = mig.state;
       calMonth = st.calMonth ? clampMonth(st.calMonth) : clampMonth(today.slice(0, 7));
       pickerOpen = !(st.division && st.batch);
       pickerDiv = st.division;
-      save({ keepTimestamp: true });
+      save({ keepTimestamp: !mig.didClear });
       render();
       return;
     }
@@ -833,7 +883,8 @@
     }
     const migrated = migrateLegacyEntries(legacyTexts);
     if (migrated) {
-      st = migrated;
+      const mig = runOverrideMigration(migrated);
+      st = mig.state;
       if (!st.savedAt) st.savedAt = Date.now();
       calMonth = st.calMonth ? clampMonth(st.calMonth) : clampMonth(today.slice(0, 7));
       pickerOpen = !(st.division && st.batch);
@@ -845,6 +896,7 @@
 
     // Brand-new visit.
     st = emptyState();
+    st.overridesCleared = true;
     calMonth = clampMonth(today.slice(0, 7));
     pickerOpen = true;
     pickerDiv = null;
