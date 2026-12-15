@@ -3,13 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Bunk Master (SY Comp-B)</title>
+<title>LetsBunk</title>
+<meta name="theme-color" content="#eef1f6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e121c" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="LetsBunk">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
 :root{--bg:#eef1f6;--card:#fff;--tx:#161c2b;--mut:#5d6679;--bd:#d9dee9;--ok:#177a45;--warn:#a86400;--bad:#c0262d;--ac:#1d3fbf}
 @media(prefers-color-scheme:dark){:root{--bg:#0e121c;--card:#171c29;--tx:#e8ecf5;--mut:#98a1b5;--bd:#2a3144;--ok:#4cc486;--warn:#e6b04f;--bad:#f27d83;--ac:#8fa8ff}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
-#app{max-width:640px;margin:0 auto;padding:14px}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:env(safe-area-inset-top,0) env(safe-area-inset-right,0) 0 env(safe-area-inset-left,0);-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+#app{max-width:640px;margin:0 auto;padding:14px 14px calc(84px + env(safe-area-inset-bottom,0px))}
 header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:10px}
 h1{font-size:22px;margin:0;letter-spacing:-.02em}
 h2{margin:.3em 0}
@@ -23,10 +33,14 @@ a{color:var(--ac)}
 .tag.warn{color:var(--warn);border-color:var(--warn)}
 .tag.bad{color:var(--bad);border-color:var(--bad)}
 .seg{display:flex;gap:6px;margin:8px 0}
-.seg button,.all{flex:1;padding:9px 6px;border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:8px;font:inherit;cursor:pointer}
+.seg button,.all{flex:1;min-height:44px;padding:9px 6px;border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:8px;font:inherit;cursor:pointer}
 .seg button.on{background:var(--ac);color:var(--bg);border-color:var(--ac)}
 .all{width:100%;margin-top:6px}
 .note{background:var(--card);border-left:3px solid var(--warn);padding:8px 10px;border-radius:6px;font-size:13px}
+html{-webkit-text-size-adjust:100%}
+nav.tabs{position:fixed;left:0;right:0;bottom:0;margin:0 auto;max-width:640px;display:flex;background:var(--card);border-top:1px solid var(--bd);padding:6px max(8px,env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) max(8px,env(safe-area-inset-left,0px))}
+nav.tabs button{flex:1;min-height:48px;border:0;background:none;color:var(--mut);font:inherit;border-radius:10px;cursor:pointer}
+nav.tabs button.on{color:var(--ac);font-weight:650}
 button:focus-visible,a:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 </style>
 </head>
@@ -121,13 +135,13 @@ function subjHTML(S){
 
 function render(){
   tick();const app=$("#app");
-  if(!st.batch){app.innerHTML=`<h2>Which batch are you in?</h2><p class=mut>Your lab and tutorial slots depend on it.</p><div class=seg>${BATCHES.map(x=>`<button data-b="${x}">${x}</button>`).join("")}</div>`;return}
+  if(!st.batch){app.innerHTML=`<h1>LetsBunk</h1><h2>Which batch are you in?</h2><p class=mut>Your lab and tutorial slots depend on it.</p><div class=seg>${BATCHES.map(x=>`<button data-b="${x}">${x}</button>`).join("")}</div>`;return}
   const S=stats(),un=Object.values(S).reduce((a,s)=>a+s.unm,0);let body="";
   if(tab=="plan"){for(let i=0;i<7;i++)body+=dayHTML(addDays(today,i),S,false)}
   else if(tab=="catch"){for(let d=START;d<=today&&d<=LAST;d=addDays(d,1))if(blocksOn(d).length)body+=dayHTML(d,S,true);if(!body)body="<p class=mut>Nothing to catch up on yet.</p>"}
   else body=subjHTML(S);
-  app.innerHTML=`<header><h1>Bunk Master</h1><span class=mut>SY Comp-B, batch ${st.batch} <a href="#" data-b="">change</a></span></header>
-  <nav class=seg>${[["plan","Plan"],["catch","Catch-up"],["subj","Subjects"]].map(([k,t])=>`<button class="${tab==k?"on":""}" data-t="${k}">${t}</button>`).join("")}</nav>
+  app.innerHTML=`<header><h1>LetsBunk</h1><span class=mut>SY Comp-B, batch ${st.batch} <a href="#" data-b="">change</a></span></header>
+  <nav class=tabs>${[["plan","Plan"],["catch","Catch-up"],["subj","Subjects"]].map(([k,t])=>`<button class="${tab==k?"on":""}" data-t="${k}">${t}</button>`).join("")}</nav>
   ${un?`<p class=note>${un} past lecture${un>1?"s are":" is"} unmarked and counted as missed until you mark ${un>1?"them":"it"} in Catch-up.</p>`:""}${body}
   <p class=mut>You need 75% in every subject. Student Chapter Activity (Sat 2 to 5) isn't tracked yet.</p>`;
 }
@@ -140,9 +154,12 @@ document.addEventListener("click",e=>{
   else if(d.m){const s=+d.s,h=+d.h,k0=st.batch+"|"+d.d+"|"+s,cur=st.marks[k0];
     for(let i=0;i<h;i++){const k=st.batch+"|"+d.d+"|"+(s+i);if(cur==d.m)delete st.marks[k];else st.marks[k]=d.m}}
   else if(d.all){tick();for(const b of blocksOn(d.all))if(b.count&&!mk(b))b.ids.forEach(k=>st.marks[k]="P")}
-  save();render();
+  save();render();if(d.t)scrollTo(0,0);
 });
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)render()}); // refresh "today" when the app is reopened
 render();
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+if("serviceWorker" in navigator&&(location.protocol=="https:"||location.hostname=="localhost"))navigator.serviceWorker.register("sw.js").catch(()=>{});
 </script>
 </body>
 </html>
