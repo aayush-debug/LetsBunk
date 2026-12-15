@@ -22,7 +22,12 @@
     mergeBySavedAt,
     migrateLegacyEntries,
     applyOverrideClearMigration,
-    overrideFor
+    overrideFor,
+    isFirstRun,
+    applyBrush,
+    restoreMarksSnapshot,
+    fillUnmarkedPast,
+    adjacentLectureDay
   } = window.LetsBunkLogic;
 
   const MONTHS = ["2026-12", "2027-01", "2027-02", "2027-03", "2027-04"];
@@ -32,14 +37,21 @@
   ];
   const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const DISCLAIMER = "Estimates from your marks and the timetable. Not a guarantee. Your college's records are the official ones.";
+  const UI_PREFS_KEY = "letsbunk:ui";
 
   const $ = q => document.querySelector(q);
+  const phoneMQ = typeof window.matchMedia === "function"
+    ? window.matchMedia("(max-width: 640px)")
+    : { matches: false };
+  const isPhone = () => !!phoneMQ.matches;
+
   let st = emptyState();
   let today;
   let nowH;
   let pickerOpen = false;
   let pickerDiv = null;
   let selectedDay = null;
+  let confirmFillOpen = false;
   let calMonth;
 
   let saveError = false;
@@ -49,6 +61,40 @@
   let mutatedAfterBoot = false;
   let heroAnimated = false;
 
+  // Phone speed-entry state (does not alter stored v2 schema).
+  let quickMarkOn = false;
+  let quickBrush = "P";
+  const undoStack = [];
+  const expandedSubs = new Set();
+  let next7Expanded = loadUIPref("next7Expanded", false);
+  let toastState = null;
+  let toastTimer = null;
+  let pushedOverlayHistory = false;
+  let swipeStart = null;
+  let sheetDragStartY = null;
+  let lastSwipeAt = 0;
+
+  function loadUIPref(name, fallback) {
+    try {
+      const raw = localStorage.getItem(UI_PREFS_KEY);
+      if (!raw) return fallback;
+      const obj = JSON.parse(raw);
+      return obj && typeof obj === "object" && name in obj ? !!obj[name] : fallback;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function saveUIPref(name, val) {
+    try {
+      const raw = localStorage.getItem(UI_PREFS_KEY);
+      const obj = raw ? JSON.parse(raw) : {};
+      const next = obj && typeof obj === "object" ? obj : {};
+      next[name] = val;
+      localStorage.setItem(UI_PREFS_KEY, JSON.stringify(next));
+    } catch (e) {}
+  }
+
   function svgIcon(name, small) {
     const cls = small ? "ico ico-sm" : "ico";
     if (name === "chevLeft") {
@@ -56,6 +102,9 @@
     }
     if (name === "chevRight") {
       return `<svg class="${cls}" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg>`;
+    }
+    if (name === "chevDown") {
+      return `<svg class="${cls}" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 6L8 10.5 12.5 6"/></svg>`;
     }
     if (name === "check") {
       return `<svg class="${cls}" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5L6.5 11.5 12.5 4.5"/></svg>`;
@@ -100,6 +149,53 @@
   function formatTimeHM(ts) {
     const d = new Date(ts);
     return pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+
+  function showToast(msg, opts) {
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    const ms = (opts && opts.duration) || 2800;
+    toastState = { msg, undoPrev: (opts && opts.undoPrev) || null };
+    toastTimer = setTimeout(() => {
+      toastState = null;
+      toastTimer = null;
+      render();
+    }, ms);
+  }
+
+  function clearToast() {
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    toastState = null;
+  }
+
+  function hasCloseableModal() {
+    return !!(selectedDay || confirmFillOpen || (pickerOpen && st.division && st.batch));
+  }
+
+  function syncOverlayHistoryOnOpen() {
+    if (hasCloseableModal() && !pushedOverlayHistory) {
+      try {
+        history.pushState({ lbOverlay: true }, "");
+        pushedOverlayHistory = true;
+      } catch (e) {}
+    }
+  }
+
+  function closeModalUI() {
+    selectedDay = null;
+    confirmFillOpen = false;
+    if (st.division && st.batch) pickerOpen = false;
+    if (pushedOverlayHistory) {
+      pushedOverlayHistory = false;
+      try {
+        history.back();
+      } catch (e) {}
+    }
   }
 
   // IndexedDB single-record mirror ("letsbunk" DB, "state" store, "current" key).
@@ -246,23 +342,27 @@
 
   const label = d => D(d).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 
-  function card(b, S, allowMark, overallBelow75) {
+  function card(b, S, allowMark, overallBelow75, firstRunPhone) {
     const m = mk(st.marks, b);
     const s = S[b.sub];
     const isMarkable = allowMark && (ended(b, today, nowH) || !!m);
 
     let tag;
+    let effectLine = "";
     if (m === "P") {
       tag = `<span class="tag ok">${svgIcon("check", true)}<span>Attended</span></span>`;
     } else if (m === "A") {
       tag = `<span class="tag bad">${svgIcon("cross", true)}<span>Missed</span></span>`;
     } else if (m === "M") {
       tag = `<span class="tag">${svgIcon("dash", true)}<span>Mass bunk, not counted</span></span>`;
+    } else if (firstRunPhone) {
+      tag = `<span class="tag">${past(b, st.marks, today, nowH) ? "Unmarked" : "Upcoming"}</span>`;
     } else if (!past(b, st.marks, today, nowH)) {
       const v = verdict(s, b.h, overallBelow75);
       const cls = v.tone === "bad" ? "tag bad" : v.tone === "warn" ? "tag warn" : "tag";
       const ico = v.tone === "bad" ? svgIcon("cross", true) : v.tone === "warn" ? svgIcon("alert", true) : "";
       tag = `<span class="${cls}">${ico}<span>${v.label}</span></span>`;
+      if (v.effect) effectLine = `<div class="lec-effect">${v.effect}</div>`;
     } else {
       tag = `<span class="tag warn">${svgIcon("alert", true)}<span>Unmarked, counts as missed</span></span>`;
     }
@@ -286,6 +386,7 @@
         <div class="lec-info">
           <div class="lec-sub">${b.sub}</div>
           ${detailParts.length ? `<div class="lec-detail">${detailParts.join(", ")}</div>` : ""}
+          ${effectLine}
         </div>
         <div class="lec-tag">${tag}</div>
       </div>
@@ -299,8 +400,71 @@
     return 1e6 + s.semesterBunks;
   }
 
-  function subjHTML(S) {
-    const rows = Object.values(S).sort((a, b) => subjSortKey(a) - subjSortKey(b)).map(s => {
+  function subChipsHTML(s) {
+    let chips = "";
+    if (s.mass) chips += `<span class="meta-chip">${s.mass} mass bunk</span>`;
+    if (s.unm) chips += `<span class="meta-chip">${s.unm} unmarked</span>`;
+    return chips ? `<span class="meta-chips">${chips}</span>` : "";
+  }
+
+  function subjHTML(S, phone, firstRun) {
+    const sorted = Object.values(S).sort((a, b) => subjSortKey(a) - subjSortKey(b));
+
+    if (phone) {
+      const rows = sorted.map(s => {
+        const open = expandedSubs.has(s.sub);
+        let tag;
+        if (firstRun) {
+          tag = `<span class="tag">Not marked yet</span>`;
+        } else if (!s.held) {
+          tag = `<span class="tag">No data yet</span>`;
+        } else if (s.below75) {
+          tag = `<span class="tag bad">${svgIcon("cross", true)}<span>Below 75%</span></span>`;
+        } else {
+          tag = `<span class="tag">about ${s.bunksLeft} bunk${s.bunksLeft === 1 ? "" : "s"} left</span>`;
+        }
+
+        const pctDisplay = firstRun || !s.held ? "&mdash;" : s.pct + "%";
+        const barPct = firstRun || !s.held ? "0" : Math.min(100, (100 * s.att) / s.held).toFixed(2);
+        const barBad = !firstRun && s.below75;
+        const rec = !firstRun && s.below75
+          ? `<div class="sub-rec">Attend the next ${s.recover} lecture${s.recover === 1 ? "" : "s"} in a row to get back to 75%.</div>`
+          : "";
+        const details = open
+          ? `<div class="sub-details">
+              <div class="sub-detail-line">${s.att} of ${s.held} held, semester total ${s.total}, miss at most ${s.max}.${subChipsHTML(s)}</div>
+              ${rec}
+            </div>`
+          : "";
+
+        return `<div class="sub-item${open ? " is-open" : ""}">
+          <button type="button" class="sub-toggle" data-toggle-sub="${s.sub}" aria-expanded="${open}">
+            <div class="sub-top">
+              <span class="sub-name">${s.sub}</span>
+              <div class="sub-top-right">
+                <span class="sub-pct num">${pctDisplay}</span>
+                <span class="sub-chev${open ? " is-open" : ""}">${svgIcon("chevDown", true)}</span>
+              </div>
+            </div>
+            <div class="sub-mid">
+              <div class="meter-track meter-sub" aria-hidden="true">
+                <div class="meter-fill${barBad ? " is-bad" : ""}" style="width: ${barPct}%"></div>
+                <span class="meter-tick" style="left: 75%"></span>
+              </div>
+              ${tag}
+            </div>
+          </button>
+          ${details}
+        </div>`;
+      }).join("");
+
+      return `<section class="dash-subjects phone-subjects">
+        <h2 class="section-heading">Subjects</h2>
+        <div class="panel list-panel">${rows}</div>
+      </section>`;
+    }
+
+    const rows = sorted.map(s => {
       let tag;
       if (!s.held) {
         tag = `<span class="tag">No data yet</span>`;
@@ -313,7 +477,6 @@
       const rec = s.below75
         ? `Attend the next ${s.recover} lecture${s.recover === 1 ? "" : "s"} in a row to get back to 75%. `
         : "";
-      const meta = `${rec}Semester total ${s.total}, miss at most ${s.max}.${s.mass ? " Mass bunks: " + s.mass + "." : ""}${s.unm ? " " + s.unm + " unmarked." : ""}`;
       return `<div class="sub-row">
         <div class="sub-top">
           <span class="sub-name">${s.sub}</span>
@@ -329,7 +492,7 @@
           </div>
           ${tag}
         </div>
-        <div class="sub-meta">${meta}</div>
+        <div class="sub-meta">${rec}Semester total ${s.total}, miss at most ${s.max}.${subChipsHTML(s)}</div>
       </div>`;
     }).join("");
 
@@ -339,7 +502,7 @@
     </section>`;
   }
 
-  function calendarHTML() {
+  function calendarHTML(phone) {
     const idx = MONTHS.indexOf(calMonth);
     const year = +calMonth.slice(0, 4);
     const month = +calMonth.slice(5, 7);
@@ -353,7 +516,7 @@
     for (let day = 1; day <= daysInMonth; day++) {
       const date = calMonth + "-" + pad(day);
       const dc = dayColor(st.division, st.batch, date, st.marks);
-      const cls = `cal-day cal-${dc.color}${date === today ? " cal-today" : ""}${date === selectedDay ? " cal-sel" : ""}`;
+      const cls = `cal-day cal-${dc.color}${date === today ? " cal-today" : ""}${date === selectedDay && !quickMarkOn ? " cal-sel" : ""}`;
       const infoText = dc.reason || dc.color;
       const sym = calSymHTML(dc);
       cells += `<button type="button" class="${cls}" data-day="${date}" aria-label="${label(date)}, ${infoText}">
@@ -362,8 +525,18 @@
       </button>`;
     }
 
+    const headRow = phone
+      ? `<div class="cal-bar">
+          <h2 class="section-heading">Calendar</h2>
+          <div class="cal-bar-btns">
+            <button type="button" class="icon-btn cal-today-btn" data-jump-today="1">Today</button>
+            <button type="button" class="chip qm-pill${quickMarkOn ? " is-active" : ""}" data-toggle-quick="1" aria-pressed="${quickMarkOn}">Quick mark</button>
+          </div>
+        </div>`
+      : `<h2 class="section-heading">Calendar</h2>`;
+
     return `<aside class="dash-cal">
-      <h2 class="section-heading">Calendar</h2>
+      ${headRow}
       <div class="panel panel-shadow cal-card">
         <div class="cal-head">
           <button type="button" class="btn-ghost" data-cal-nav="-1"${idx <= 0 ? " disabled" : ""} aria-label="Previous month">${svgIcon("chevLeft")}</button>
@@ -384,7 +557,25 @@
     </aside>`;
   }
 
-  function next7DaysHTML(S, overallBelow75) {
+  function phoneTodayHTML(S, overallBelow75, firstRun) {
+    const blocks = getLecturesForDate(st.division, st.batch, today);
+    const dc = dayColor(st.division, st.batch, today, st.marks);
+    const body = !blocks.length
+      ? `<div class="lec-empty">${dc.reason || "No lectures today"}</div>`
+      : blocks.map(b => card(b, S, true, overallBelow75, firstRun)).join("");
+    const pendingToday = blocks.some(b => !ended(b, today, nowH));
+
+    return `<section class="phone-today">
+      <div class="phone-sec-head">
+        <h2 class="section-heading">Today</h2>
+        <span class="mut">${label(today)}</span>
+      </div>
+      <div class="panel list-panel">${body}</div>
+      ${pendingToday ? `<p class="disclaimer">Lectures for today become markable once they end.</p>` : ""}
+    </section>`;
+  }
+
+  function next7DaysHTML(S, overallBelow75, phone, firstRun) {
     let groups = "";
     for (let i = 0; i < 7; i++) {
       const date = addDays(today, i);
@@ -392,12 +583,29 @@
       const dc = dayColor(st.division, st.batch, date, st.marks);
       const dayBody = !bl.length
         ? `<div class="lec-empty">${dc.reason || "No lectures"}</div>`
-        : bl.map(b => card(b, S, false, overallBelow75)).join("");
+        : bl.map(b => card(b, S, false, overallBelow75, firstRun)).join("");
       groups += `<div class="day-group">
         <h3 class="day-label">${label(date)}${date === today ? " (today)" : ""}</h3>
         ${dayBody}
       </div>`;
     }
+
+    if (phone) {
+      return `<section class="dash-next7 phone-next7">
+        <div class="panel list-panel">
+          <button type="button" class="collapse-head" data-toggle-next7="1" aria-expanded="${next7Expanded}">
+            <span class="collapse-title">Next 7 days</span>
+            <span class="collapse-right">
+              <span class="mut">${next7Expanded ? "Hide" : "Show"}</span>
+              <span class="sub-chev${next7Expanded ? " is-open" : ""}">${svgIcon("chevDown", true)}</span>
+            </span>
+          </button>
+          ${next7Expanded ? `<div class="next7-body">${groups}</div>` : ""}
+        </div>
+        ${next7Expanded ? `<p class="disclaimer">${DISCLAIMER}</p>` : ""}
+      </section>`;
+    }
+
     return `<section class="dash-next7">
       <h2 class="section-heading">Next 7 days</h2>
       <div class="panel list-panel">${groups}</div>
@@ -405,13 +613,15 @@
     </section>`;
   }
 
-  function sheetHTML(S, overallBelow75) {
+  function sheetHTML(S, overallBelow75, phone, firstRun) {
     if (!selectedDay) return "";
     const blocks = getLecturesForDate(st.division, st.batch, selectedDay);
     const dc = dayColor(st.division, st.batch, selectedDay, st.marks);
     const isToday = selectedDay === today;
     const isOverridden = !!overrideFor(st.division, selectedDay);
     const heading = `${label(selectedDay)}${isToday ? " (today)" : ""}`;
+    const prevLectureDay = phone ? adjacentLectureDay(st.division, st.batch, selectedDay, -1) : null;
+    const nextLectureDay = phone ? adjacentLectureDay(st.division, st.batch, selectedDay, 1) : null;
 
     let content = isOverridden
       ? `<p class="sheet-note">Revised schedule for this date (circular)</p>`
@@ -434,18 +644,75 @@
       const note = isToday && blocks.some(b => !ended(b, today, nowH))
         ? `<p class="sheet-note">Lectures for today become markable once they end.</p>`
         : "";
-      content += quick + note + `<div class="panel list-panel sheet-list">${blocks.map(b => card(b, S, true, overallBelow75)).join("")}</div><p class="disclaimer">${DISCLAIMER}</p>`;
+      content += quick + note + `<div class="panel list-panel sheet-list">${blocks.map(b => card(b, S, true, overallBelow75, firstRun)).join("")}</div><p class="disclaimer">${DISCLAIMER}</p>`;
     }
+
+    const headerBar = phone
+      ? `<div class="sheet-handle" aria-hidden="true"><span></span></div>
+         <div class="row sheet-head">
+           <div class="sheet-nav-group">
+             <button type="button" class="btn-ghost" data-sheet-nav="-1"${prevLectureDay ? "" : " disabled"} aria-label="Previous lecture day">${svgIcon("chevLeft")}</button>
+             <h2 class="sheet-title">${heading}</h2>
+             <button type="button" class="btn-ghost" data-sheet-nav="1"${nextLectureDay ? "" : " disabled"} aria-label="Next lecture day">${svgIcon("chevRight")}</button>
+           </div>
+           <button type="button" class="icon-btn btn-primary" data-close-sheet="1">Done</button>
+         </div>`
+      : `<div class="row sheet-head">
+           <h2>${heading}</h2>
+           <button type="button" class="icon-btn btn-primary" data-close-sheet="1">Done</button>
+         </div>`;
 
     return `<div class="overlay sheet-wrap">
       <div class="overlay-back" data-close-sheet="1"></div>
       <div class="sheet" role="dialog" aria-modal="true" aria-label="${heading}">
-        <div class="row sheet-head">
-          <h2>${heading}</h2>
-          <button type="button" class="icon-btn btn-primary" data-close-sheet="1">Done</button>
+        ${headerBar}
+        <div class="sheet-scroll">
+          ${content}
         </div>
-        ${content}
       </div>
+    </div>`;
+  }
+
+  function confirmFillHTML(fillCount) {
+    if (!confirmFillOpen) return "";
+    return `<div class="overlay">
+      <div class="overlay-back" data-close-confirm="1"></div>
+      <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-label="Confirm marking past lectures">
+        <h2>Mark all past days as present</h2>
+        <p class="modal-copy">This marks <b>${fillCount}</b> unmarked lecture${fillCount === 1 ? "" : "s"} as present.</p>
+        <p class="mut" style="margin: 8px 0 0">Existing marks on any day are never overwritten.</p>
+        <div class="confirm-actions">
+          <button type="button" class="icon-btn" data-close-confirm="1">Cancel</button>
+          <button type="button" class="icon-btn btn-primary" data-confirm-fill="1">Confirm</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function quickMarkBarHTML(phone) {
+    if (!quickMarkOn || !phone) return "";
+    return `<div class="qm-bar" role="region" aria-label="Quick mark toolbar">
+      <div class="qm-top">
+        <span class="qm-hint">Tap past or today's days to paint</span>
+        <div class="qm-actions">
+          <button type="button" class="icon-btn" data-qm-undo="1"${undoStack.length ? "" : " disabled"}>Undo</button>
+          <button type="button" class="icon-btn btn-primary" data-qm-done="1">Done</button>
+        </div>
+      </div>
+      <div class="qm-brushes" role="radiogroup" aria-label="Brush">
+        ${[["P", "Present", "check"], ["A", "Absent", "cross"], ["M", "Mass bunk", "dash"]].map(([k, t, ico]) =>
+          `<button type="button" class="qm-brush${quickBrush === k ? " on" : ""}" data-qm-brush="${k}" aria-pressed="${quickBrush === k}">${svgIcon(ico, true)}<span>${t}</span></button>`
+        ).join("")}
+      </div>
+    </div>`;
+  }
+
+  function toastHTML(phone) {
+    if (!toastState) return "";
+    const lift = quickMarkOn && phone ? " is-lifted" : "";
+    return `<div class="toast${lift}" role="status" aria-live="polite">
+      <span class="toast-msg">${toastState.msg}</span>
+      ${toastState.undoPrev ? `<button type="button" class="icon-btn toast-undo" data-toast-undo="1">Undo</button>` : ""}
     </div>`;
   }
 
@@ -495,76 +762,126 @@
     return html;
   }
 
+  function phoneStatusHTML(ov, firstRun, fillCount, animateHero, exactPct) {
+    if (firstRun) {
+      return `<section class="panel panel-shadow phone-status phone-first-run">
+        <p class="pfr-head">Start here: tap the days you attended.</p>
+        ${fillCount > 0 ? `<button type="button" class="icon-btn btn-primary pfr-btn" data-open-fill-confirm="1">Mark all past days as present</button>` : ""}
+        <p class="pfr-copy">Then fix the days you missed. Until you mark lectures, every past lecture counts as missed.</p>
+      </section>`;
+    }
+
+    const line = ov.below75
+      ? `<span class="ps-line"><span class="status-dot" aria-hidden="true"></span><span>Below 75%. Not safe to bunk anything right now.</span></span>`
+      : ov.held
+        ? `<span class="ps-line">You can skip up to about <b>${ov.skip}</b> hr${ov.skip === 1 ? "" : "s"}.</span>`
+        : `<span class="ps-line mut">No lectures held yet.</span>`;
+
+    return `<section class="panel panel-shadow phone-status">
+      <div class="ps-top">
+        <div class="ps-num num">${ov.held ? ov.pct + "%" : "&mdash;"}</div>
+        <div class="ps-msg">${line}</div>
+        ${ov.unm ? `<span class="tag warn ps-unm">${ov.unm} unmarked</span>` : ""}
+      </div>
+      <div class="ps-meter-wrap" aria-hidden="true">
+        <div class="meter-track meter-phone">
+          <div class="meter-fill${ov.below75 ? " is-bad" : ""}${animateHero ? " animate-once" : ""}" style="width: ${exactPct}%"></div>
+          <span class="meter-tick" style="left: 75%"></span>
+        </div>
+        <div class="ps-meter-labels">
+          <span class="ps-75-chip num">75%</span>
+        </div>
+      </div>
+    </section>`;
+  }
+
   function render() {
     tick();
     const app = $("#app");
+    const phone = isPhone();
     const chipLabel = st.division && st.batch ? `SY Comp-${st.division}, ${st.batch}` : "Pick division &amp; batch";
     const header = `<header><h1 class="wordmark">LetsBunk</h1><button type="button" class="chip" data-open-picker="1">${chipLabel}</button></header>`;
 
-    let body = noticesHTML() + welcomeCardHTML();
+    let body = noticesHTML() + (phone ? "" : welcomeCardHTML());
     let S = {};
     let ov = { below75: false, held: 0 };
     let didAnimateHero = false;
+    let firstRun = false;
+    let fillPreview = { count: 0 };
 
     if (st.division && st.batch) {
       S = stats(st.division, st.batch, st.marks, today, nowH);
       ov = overallStats(S);
+      firstRun = isFirstRun(st.division, st.batch, st.marks);
+      if (phone && (firstRun || confirmFillOpen)) {
+        fillPreview = fillUnmarkedPast(st.division, st.batch, st.marks, today, nowH);
+      }
 
       const exactPct = ov.held ? Math.min(100, (100 * ov.att) / ov.held).toFixed(2) : "0";
       const animateHero = ov.held > 0 && !heroAnimated;
       if (animateHero) didAnimateHero = true;
 
-      let statusBlock = "";
-      if (ov.below75) {
-        statusBlock = `<p class="hero-status is-bad"><span class="status-dot" aria-hidden="true"></span><span>Your overall attendance is below 75%, so it's not safe to bunk anything right now.</span></p>
-          <p class="hero-skip">Lecture hours you can still skip: <b>None right now</b>.</p>`;
-      } else if (ov.held) {
-        statusBlock = `<p class="hero-skip">You can still skip up to about <b>${ov.skip}</b> lecture hour${ov.skip === 1 ? "" : "s"} right now, spread across subjects.</p>`;
+      if (phone) {
+        body += `<div class="phone-stack">
+          ${phoneStatusHTML(ov, firstRun, fillPreview.count, animateHero, exactPct)}
+          ${calendarHTML(true)}
+          ${phoneTodayHTML(S, ov.below75, firstRun)}
+          ${subjHTML(S, true, firstRun)}
+          ${next7DaysHTML(S, ov.below75, true, firstRun)}
+        </div>`;
       } else {
-        statusBlock = `<p class="hero-skip mut">No lectures have been held yet.</p>`;
+        let statusBlock = "";
+        if (ov.below75) {
+          statusBlock = `<p class="hero-status is-bad"><span class="status-dot" aria-hidden="true"></span><span>Your overall attendance is below 75%, so it's not safe to bunk anything right now.</span></p>
+            <p class="hero-skip">Lecture hours you can still skip: <b>None right now</b>.</p>`;
+        } else if (ov.held) {
+          statusBlock = `<p class="hero-skip">You can still skip up to about <b>${ov.skip}</b> lecture hour${ov.skip === 1 ? "" : "s"} right now, spread across subjects.</p>`;
+        } else {
+          statusBlock = `<p class="hero-skip mut">No lectures have been held yet.</p>`;
+        }
+
+        const unmLine = ov.unm
+          ? `<p class="hero-unm">${ov.unm} unmarked lecture${ov.unm === 1 ? "" : "s"} count${ov.unm === 1 ? "s" : ""} as missed. Marking ${ov.unm === 1 ? "it" : "them"} may raise this.</p>`
+          : "";
+
+        const heroPanel = `<section class="panel panel-shadow hero-panel">
+          <div class="sub-heading">Overall attendance</div>
+          <div class="big${ov.held ? "" : " big-empty"}">${ov.held ? ov.pct + "%" : "No data yet"}</div>
+          <div class="hero-meter-wrap" aria-hidden="true">
+            <div class="meter-track meter-hero">
+              <div class="meter-fill${ov.below75 ? " is-bad" : ""}${animateHero ? " animate-once" : ""}" style="width: ${exactPct}%"></div>
+              <span class="meter-tick" style="left: 75%"></span>
+            </div>
+            <div class="meter-marker-row">
+              <span class="meter-chip">75%</span>
+            </div>
+          </div>
+          ${statusBlock}
+          ${unmLine}
+          <div class="hero-figures">
+            <div class="hero-fig">
+              <span class="fig-num">${ov.att}</span>
+              <span class="fig-lbl">Lectures attended</span>
+            </div>
+            <div class="hero-fig">
+              <span class="fig-num">${ov.held}</span>
+              <span class="fig-lbl">Lectures held</span>
+            </div>
+            <div class="hero-fig">
+              <span class="fig-num">${ov.unm}</span>
+              <span class="fig-lbl">Unmarked</span>
+            </div>
+          </div>
+          <p class="hero-note">Mass bunks excluded.</p>
+        </section>`;
+
+        body += `<div class="dash-grid">
+          ${heroPanel}
+          ${calendarHTML(false)}
+          ${next7DaysHTML(S, ov.below75, false, false)}
+          ${subjHTML(S, false, false)}
+        </div>`;
       }
-
-      const unmLine = ov.unm
-        ? `<p class="hero-unm">${ov.unm} unmarked lecture${ov.unm === 1 ? "" : "s"} count${ov.unm === 1 ? "s" : ""} as missed. Marking ${ov.unm === 1 ? "it" : "them"} may raise this.</p>`
-        : "";
-
-      const heroPanel = `<section class="panel panel-shadow hero-panel">
-        <div class="sub-heading">Overall attendance</div>
-        <div class="big${ov.held ? "" : " big-empty"}">${ov.held ? ov.pct + "%" : "No data yet"}</div>
-        <div class="hero-meter-wrap" aria-hidden="true">
-          <div class="meter-track meter-hero">
-            <div class="meter-fill${ov.below75 ? " is-bad" : ""}${animateHero ? " animate-once" : ""}" style="width: ${exactPct}%"></div>
-            <span class="meter-tick" style="left: 75%"></span>
-          </div>
-          <div class="meter-marker-row">
-            <span class="meter-chip">75%</span>
-          </div>
-        </div>
-        ${statusBlock}
-        ${unmLine}
-        <div class="hero-figures">
-          <div class="hero-fig">
-            <span class="fig-num">${ov.att}</span>
-            <span class="fig-lbl">Lectures attended</span>
-          </div>
-          <div class="hero-fig">
-            <span class="fig-num">${ov.held}</span>
-            <span class="fig-lbl">Lectures held</span>
-          </div>
-          <div class="hero-fig">
-            <span class="fig-num">${ov.unm}</span>
-            <span class="fig-lbl">Unmarked</span>
-          </div>
-        </div>
-        <p class="hero-note">Mass bunks excluded.</p>
-      </section>`;
-
-      body += `<div class="dash-grid">
-        ${heroPanel}
-        ${calendarHTML()}
-        ${next7DaysHTML(S, ov.below75)}
-        ${subjHTML(S)}
-      </div>`;
     } else {
       body += `<div class="dash-single">
         <section class="panel panel-shadow hero-panel">
@@ -583,12 +900,17 @@
 
     const footer = `<footer>You need 75% in every subject. Student Chapter Activity (Sat 2 to 5) isn't tracked yet. ${saveLine}</footer>`;
 
-    app.innerHTML = header + body + footer + sheetHTML(S, ov.below75) + pickerHTML();
+    app.classList.toggle("has-qm", !!(quickMarkOn && phone));
+    const modalOpen = !!(selectedDay || pickerOpen || confirmFillOpen);
+    document.documentElement.classList.toggle("has-modal", modalOpen);
+    document.body.classList.toggle("has-modal", modalOpen);
+
+    app.innerHTML = header + body + footer + quickMarkBarHTML(phone) + toastHTML(phone) + sheetHTML(S, ov.below75, phone, firstRun) + confirmFillHTML(fillPreview.count) + pickerHTML();
     if (didAnimateHero) heroAnimated = true;
   }
 
   document.addEventListener("click", e => {
-    const t = e.target.closest("[data-open-picker],[data-close-picker],[data-div],[data-b],[data-dismiss],[data-dismiss-override],[data-dismiss-corrupt],[data-dismiss-save-err],[data-cal-nav],[data-day],[data-close-sheet],[data-day-mark],[data-m]");
+    const t = e.target.closest("[data-open-picker],[data-close-picker],[data-div],[data-b],[data-dismiss],[data-dismiss-override],[data-dismiss-corrupt],[data-dismiss-save-err],[data-cal-nav],[data-jump-today],[data-toggle-quick],[data-qm-brush],[data-qm-undo],[data-qm-done],[data-day],[data-close-sheet],[data-sheet-nav],[data-day-mark],[data-m],[data-toggle-sub],[data-toggle-next7],[data-open-fill-confirm],[data-close-confirm],[data-confirm-fill],[data-toast-undo]");
     if (!t) return;
     e.preventDefault();
     const d = t.dataset;
@@ -597,18 +919,22 @@
     let isMarkAction = false;
 
     if (d.openPicker) {
+      if (toastState && !toastState.undoPrev) clearToast();
       pickerOpen = true;
       pickerDiv = st.division;
+      syncOverlayHistoryOnOpen();
     } else if (d.closePicker) {
-      if (st.division && st.batch) pickerOpen = false;
+      if (st.division && st.batch) closeModalUI();
     } else if ("div" in d) {
       pickerDiv = d.div || null;
     } else if ("b" in d) {
       if (pickerDiv && DIVS[pickerDiv] && DIVS[pickerDiv].batches.includes(d.b)) {
         st.division = pickerDiv;
         st.batch = d.b;
-        pickerOpen = false;
-        selectedDay = null;
+        undoStack.length = 0;
+        clearToast();
+        quickMarkOn = false;
+        closeModalUI();
         mutatedAfterBoot = true;
         shouldSave = true;
       }
@@ -634,10 +960,64 @@
           shouldSave = true;
         }
       }
+    } else if (d.jumpToday) {
+      tick();
+      calMonth = clampMonth(today.slice(0, 7));
+      st.calMonth = calMonth;
+      if (st.division && st.batch) {
+        mutatedAfterBoot = true;
+        shouldSave = true;
+      }
+    } else if (d.toggleQuick) {
+      quickMarkOn = !quickMarkOn;
+      if (quickMarkOn) {
+        quickBrush = quickBrush || "P";
+        selectedDay = null;
+      } else if (toastState && !toastState.undoPrev) {
+        clearToast();
+      }
+    } else if (d.qmBrush) {
+      quickBrush = d.qmBrush;
+    } else if (d.qmUndo) {
+      const prev = undoStack.pop();
+      if (prev) {
+        st.marks = restoreMarksSnapshot(st.marks, prev);
+        mutatedAfterBoot = true;
+        shouldSave = true;
+        isMarkAction = true;
+      }
+    } else if (d.qmDone) {
+      quickMarkOn = false;
+      if (toastState && !toastState.undoPrev) clearToast();
     } else if (d.day) {
-      selectedDay = d.day;
+      if (Date.now() - lastSwipeAt < 350) return;
+      if (quickMarkOn && isPhone()) {
+        tick();
+        const res = applyBrush(st.division, st.batch, d.day, quickBrush, st.marks, today, nowH);
+        if (!res.changed) {
+          showToast(res.reason || "No lectures", { duration: 2400 });
+        } else {
+          undoStack.push(res.prev);
+          if (undoStack.length > 25) undoStack.shift();
+          st.marks = res.marks;
+          mutatedAfterBoot = true;
+          shouldSave = true;
+          isMarkAction = true;
+        }
+      } else {
+        if (toastState && !toastState.undoPrev) clearToast();
+        selectedDay = d.day;
+        syncOverlayHistoryOnOpen();
+      }
     } else if (d.closeSheet) {
-      selectedDay = null;
+      closeModalUI();
+    } else if (d.sheetNav && selectedDay) {
+      const nextDay = adjacentLectureDay(st.division, st.batch, selectedDay, Number(d.sheetNav));
+      if (nextDay) {
+        selectedDay = nextDay;
+        calMonth = clampMonth(nextDay.slice(0, 7));
+        st.calMonth = calMonth;
+      }
     } else if (d.dayMark && selectedDay) {
       tick();
       for (const b of getLecturesForDate(st.division, st.batch, selectedDay)) {
@@ -661,19 +1041,113 @@
       mutatedAfterBoot = true;
       shouldSave = true;
       isMarkAction = true;
+    } else if (d.toggleSub) {
+      if (expandedSubs.has(d.toggleSub)) expandedSubs.delete(d.toggleSub);
+      else expandedSubs.add(d.toggleSub);
+    } else if (d.toggleNext7) {
+      next7Expanded = !next7Expanded;
+      saveUIPref("next7Expanded", next7Expanded);
+    } else if (d.openFillConfirm) {
+      confirmFillOpen = true;
+      syncOverlayHistoryOnOpen();
+    } else if (d.closeConfirm) {
+      closeModalUI();
+    } else if (d.confirmFill) {
+      tick();
+      const res = fillUnmarkedPast(st.division, st.batch, st.marks, today, nowH);
+      closeModalUI();
+      if (res.changed) {
+        st.marks = res.marks;
+        mutatedAfterBoot = true;
+        shouldSave = true;
+        isMarkAction = true;
+        showToast(`Marked ${res.count} lecture${res.count === 1 ? "" : "s"} present.`, {
+          duration: 8000,
+          undoPrev: res.prev
+        });
+      }
+    } else if (d.toastUndo) {
+      if (toastState && toastState.undoPrev) {
+        st.marks = restoreMarksSnapshot(st.marks, toastState.undoPrev);
+        clearToast();
+        mutatedAfterBoot = true;
+        shouldSave = true;
+        isMarkAction = true;
+      }
     }
 
     if (shouldSave) save({ isMark: isMarkAction });
     render();
   });
 
+  // Calendar horizontal swipe (threshold 50px; ignores vertical scroll swipes).
+  document.addEventListener("touchstart", e => {
+    const touch = e.touches && e.touches[0];
+    if (!touch || e.touches.length !== 1) return;
+    if (e.target.closest(".cal-grid")) {
+      swipeStart = { x: touch.clientX, y: touch.clientY };
+    } else if (e.target.closest(".sheet-handle") || e.target.closest(".sheet-head")) {
+      sheetDragStartY = touch.clientY;
+    }
+  }, { passive: true });
+
+  document.addEventListener("touchend", e => {
+    const touch = e.changedTouches && e.changedTouches[0];
+    if (!touch) {
+      swipeStart = null;
+      sheetDragStartY = null;
+      return;
+    }
+
+    if (swipeStart && isPhone()) {
+      const dx = touch.clientX - swipeStart.x;
+      const dy = touch.clientY - swipeStart.y;
+      swipeStart = null;
+      if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+        lastSwipeAt = Date.now();
+        const idx = MONTHS.indexOf(calMonth) + (dx < 0 ? 1 : -1);
+        if (idx >= 0 && idx < MONTHS.length) {
+          calMonth = MONTHS[idx];
+          st.calMonth = calMonth;
+          if (st.division && st.batch) {
+            mutatedAfterBoot = true;
+            save();
+          }
+          render();
+        }
+      }
+      return;
+    }
+    swipeStart = null;
+
+    if (sheetDragStartY != null && selectedDay && isPhone()) {
+      const dy = touch.clientY - sheetDragStartY;
+      sheetDragStartY = null;
+      if (dy >= 68) {
+        closeModalUI();
+        render();
+      }
+      return;
+    }
+    sheetDragStartY = null;
+  }, { passive: true });
+
+  window.addEventListener("popstate", () => {
+    if (selectedDay || confirmFillOpen || (pickerOpen && st.division && st.batch)) {
+      pushedOverlayHistory = false;
+      selectedDay = null;
+      confirmFillOpen = false;
+      if (st.division && st.batch) pickerOpen = false;
+      render();
+    } else {
+      pushedOverlayHistory = false;
+    }
+  });
+
   document.addEventListener("keydown", e => {
     if (e.key === "Escape") {
-      if (selectedDay) {
-        selectedDay = null;
-        render();
-      } else if (pickerOpen && st.division && st.batch) {
-        pickerOpen = false;
+      if (selectedDay || confirmFillOpen || (pickerOpen && st.division && st.batch)) {
+        closeModalUI();
         render();
       }
       return;
@@ -693,6 +1167,13 @@
       }
     }
   });
+
+  if (typeof phoneMQ.addEventListener === "function") {
+    phoneMQ.addEventListener("change", () => {
+      if (!isPhone()) quickMarkOn = false;
+      render();
+    });
+  }
 
   function checkClock() {
     const prevToday = today;

@@ -174,13 +174,46 @@
     if (!subj || !subj.held) {
       return { label: "No data yet", tone: "neutral", hasVerdict: false };
     }
+    const afterHeld = subj.held + h;
+    const afterPct = Math.round((100 * subj.att) / afterHeld);
+    const afterBelow75 = 4 * subj.att < 3 * afterHeld;
+    const afterPctStr = afterBelow75 && afterPct === 75
+      ? (Math.floor((1000 * subj.att) / afterHeld) / 10).toFixed(1) + "%"
+      : afterPct + "%";
+    const fromPctStr = subj.below75 && subj.pct === 75
+      ? (Math.floor((1000 * subj.att) / subj.held) / 10).toFixed(1) + "%"
+      : subj.pct + "%";
+    const bunksAfter = Math.max(0, subj.bunksLeft - h);
+    const recoverAfter = Math.max(0, 3 * afterHeld - 4 * subj.att);
+
     if (overallBelow75 || subj.below75 || subj.bunksLeft < h) {
-      return { label: "Not safe to bunk", tone: "bad", hasVerdict: true };
+      const effect = recoverAfter > 0
+        ? `Drops ${fromPctStr} to ${afterPctStr} if skipped; attend ${recoverAfter} in a row to reach 75%.`
+        : `Drops ${fromPctStr} to ${afterPctStr} if skipped (overall is below 75%).`;
+      return { label: "Not safe to bunk", tone: "bad", hasVerdict: true, effect, canBunk: subj.bunksLeft, afterPct, bunksAfter, recoverAfter };
     }
+
+    const effect = `Drops ${fromPctStr} to ${afterPctStr} if skipped, ${bunksAfter} bunk${bunksAfter === 1 ? "" : "s"} left after.`;
     if (subj.bunksLeft - h < 2) {
-      return { label: "Risky", tone: "warn", hasVerdict: true };
+      return {
+        label: `Can bunk ${subj.bunksLeft}`,
+        tone: "warn",
+        hasVerdict: true,
+        effect,
+        canBunk: subj.bunksLeft,
+        afterPct,
+        bunksAfter
+      };
     }
-    return { label: `Above 75%, about ${subj.bunksLeft} bunks left`, tone: "neutral", hasVerdict: true };
+    return {
+      label: `Above 75%, about ${subj.bunksLeft} bunks left`,
+      tone: "neutral",
+      hasVerdict: true,
+      effect,
+      canBunk: subj.bunksLeft,
+      afterPct,
+      bunksAfter
+    };
   }
 
   function pastDays(div, batch, today, asc) {
@@ -434,6 +467,104 @@
     return { state: nextState, cleared, didClear };
   }
 
+  function isFirstRun(division, batch, marks) {
+    if (!division || !batch || !DIVS[division] || !DIVS[division].batches.includes(batch)) {
+      return true;
+    }
+    const prefix = division + "|" + batch + "|";
+    for (const [k, v] of Object.entries(marks || {})) {
+      if (k.indexOf(prefix) === 0 && (v === "P" || v === "A" || v === "M" || v === "C")) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function applyBrush(division, batch, date, brush, marks, today, nowH) {
+    if (today === undefined || nowH === undefined) {
+      const info = nowInfo();
+      if (today === undefined) today = info.today;
+      if (nowH === undefined) nowH = info.nowH;
+    }
+    const nextMarks = { ...(marks || {}) };
+    if (brush !== "P" && brush !== "A" && brush !== "M") {
+      return { changed: false, blocked: "invalid", reason: "Invalid brush", marks: nextMarks, prev: {} };
+    }
+
+    const blocks = getLecturesForDate(division, batch, date);
+    if (!blocks.length) {
+      const dc = dayColor(division, batch, date, marks);
+      return { changed: false, blocked: "off", reason: dc.reason || "No lectures", marks: nextMarks, prev: {} };
+    }
+    if (date > today) {
+      return { changed: false, blocked: "future", reason: "Can't mark future days", marks: nextMarks, prev: {} };
+    }
+
+    const endedBlocks = blocks.filter(b => ended(b, today, nowH));
+    if (!endedBlocks.length) {
+      return { changed: false, blocked: "not-ended", reason: "Lectures for today become markable once they end.", marks: nextMarks, prev: {} };
+    }
+
+    const targetIds = endedBlocks.flatMap(b => b.ids);
+    const prev = {};
+    for (const id of targetIds) {
+      prev[id] = Object.prototype.hasOwnProperty.call(nextMarks, id) ? nextMarks[id] : null;
+    }
+
+    const allSame = targetIds.every(id => nextMarks[id] === brush);
+    if (allSame) {
+      for (const id of targetIds) delete nextMarks[id];
+      return { changed: true, cleared: true, date, brush, marks: nextMarks, prev, affectedIds: targetIds };
+    }
+
+    for (const id of targetIds) nextMarks[id] = brush;
+    return { changed: true, cleared: false, date, brush, marks: nextMarks, prev, affectedIds: targetIds };
+  }
+
+  function restoreMarksSnapshot(marks, prev) {
+    const nextMarks = { ...(marks || {}) };
+    for (const [id, val] of Object.entries(prev || {})) {
+      if (val == null) delete nextMarks[id];
+      else nextMarks[id] = val;
+    }
+    return nextMarks;
+  }
+
+  function fillUnmarkedPast(division, batch, marks, today, nowH) {
+    if (today === undefined || nowH === undefined) {
+      const info = nowInfo();
+      if (today === undefined) today = info.today;
+      if (nowH === undefined) nowH = info.nowH;
+    }
+    const nextMarks = { ...(marks || {}) };
+    const prev = {};
+    let count = 0;
+
+    for (let d = START; d <= today && d <= LAST; d = addDays(d, 1)) {
+      for (const b of getLecturesForDate(division, batch, d)) {
+        if (!ended(b, today, nowH)) continue;
+        for (const id of b.ids) {
+          if (!nextMarks[id]) {
+            prev[id] = null;
+            nextMarks[id] = "P";
+            count += 1;
+          }
+        }
+      }
+    }
+    return { count, changed: count > 0, marks: nextMarks, prev };
+  }
+
+  function adjacentLectureDay(division, batch, date, dir) {
+    const step = dir < 0 ? -1 : 1;
+    let d = addDays(date, step);
+    while (d >= START && d <= LAST) {
+      if (getLecturesForDate(division, batch, d).length > 0) return d;
+      d = addDays(d, step);
+    }
+    return null;
+  }
+
   const LOGIC = {
     pad,
     D,
@@ -459,7 +590,12 @@
     mergeBySavedAt,
     migrateLegacyEntries,
     applyOverrideClearMigration,
-    overrideFor
+    overrideFor,
+    isFirstRun,
+    applyBrush,
+    restoreMarksSnapshot,
+    fillUnmarkedPast,
+    adjacentLectureDay
   };
 
   if (typeof module === "object" && module.exports) {

@@ -27,7 +27,12 @@ const {
   parseState,
   mergeBySavedAt,
   migrateLegacyEntries,
-  applyOverrideClearMigration
+  applyOverrideClearMigration,
+  isFirstRun,
+  applyBrush,
+  restoreMarksSnapshot,
+  fillUnmarkedPast,
+  adjacentLectureDay
 } = LOGIC;
 
 let passed = 0;
@@ -232,7 +237,7 @@ test("bunk judgement math: att=16 held=25, exact 75%, integer comparison, and at
   assert.equal(s75.bunksLeft, 0);
   assert.equal(verdict(s75, 1, false).label, "Not safe to bunk");
 
-  // att=26, held=31 with a large semester budget: bunksLeft is 3; h=1 neutral tag, h=2 "Risky"
+  // att=26, held=31 with a large semester budget: bunksLeft is 3; h=1 neutral tag, h=2 shows Can bunk count + drop effect
   const s84 = computeSubjectMetrics({ sub: "DAA", total: 60, att: 26, held: 31, miss: 5, unm: 0, mass: 0 });
   assert.equal(s84.immediateBunks, 3);
   assert.equal(s84.semesterBunks, 10);
@@ -241,10 +246,17 @@ test("bunk judgement math: att=16 held=25, exact 75%, integer comparison, and at
   const v1 = verdict(s84, 1, false);
   assert.equal(v1.label, "Above 75%, about 3 bunks left");
   assert.equal(v1.tone, "neutral");
+  assert.equal(v1.afterPct, 81);
+  assert.equal(v1.bunksAfter, 2);
 
   const v2 = verdict(s84, 2, false);
-  assert.equal(v2.label, "Risky");
+  assert.equal(v2.label, "Can bunk 3");
   assert.equal(v2.tone, "warn");
+  assert.equal(v2.canBunk, 3);
+  assert.equal(v2.afterPct, 79);
+  assert.equal(v2.bunksAfter, 1);
+  assert.ok(v2.effect.includes("84% to 79%"));
+  assert.ok(v2.effect.includes("1 bunk left after"));
 });
 
 test("a subject at 90% still shows Not safe to bunk if overall attendance is below 75%", () => {
@@ -263,11 +275,10 @@ test("a subject at 90% still shows Not safe to bunk if overall attendance is bel
   assert.ok(S.CGVR.pct >= 90, `Expected CGVR >= 90%, got ${S.CGVR.pct}`);
   assert.equal(S.CGVR.below75, false);
   assert.ok(S.CGVR.bunksLeft >= 1);
-  assert.deepEqual(verdict(S.CGVR, 1, ov.below75), {
-    label: "Not safe to bunk",
-    tone: "bad",
-    hasVerdict: true
-  });
+  const vCGVR = verdict(S.CGVR, 1, ov.below75);
+  assert.equal(vCGVR.label, "Not safe to bunk");
+  assert.equal(vCGVR.tone, "bad");
+  assert.equal(vCGVR.hasVerdict, true);
 });
 
 test("75% threshold formula floor(total / 4) across subjects", () => {
@@ -715,6 +726,119 @@ test("overrides-v2 migration runs even if legacy overridesCleared flag was alrea
   for (const asset of ["css/style.css", "js/data.js", "js/logic.js", "js/app.js"]) {
     assert.ok(new RegExp(asset.replace(".", "\\.") + "\\?v=").test(html), `Missing cache-buster query on ${asset}`);
   }
+});
+
+test("isFirstRun returns true only when no marks exist for the selected division and batch", () => {
+  assert.equal(isFirstRun("B", "B2", {}), true);
+  assert.equal(isFirstRun("B", "B2", undefined), true);
+  assert.equal(isFirstRun("B", "B2", { "B|B1|2026-12-08|11": "P", "A|A1|2026-12-07|11": "A" }), true);
+  assert.equal(isFirstRun("B", "B2", { "B|B2|2026-12-08|11": "P" }), false);
+  assert.equal(isFirstRun("B", "B2", { "B|B2|2026-12-09|10": "M" }), false);
+});
+
+test("applyBrush paints counted hours including labs and Placement Activity, blocks holidays/future, toggles clear, and supports exact undo", () => {
+  const today = "2026-12-15";
+  const nowH = 18;
+
+  // Mon 2026-12-07 for B2 has 10-12 WP Lab (2h) + 12 DAA + 14 WP + 15 PFM + 16 EN = 6 hours.
+  // Seed mixed marks (an Absent lab + Present theory + an Absent lecture) to prove brush overwrites and undo restores exact marks.
+  const seed = {
+    "B|B2|2026-12-07|10": "A",
+    "B|B2|2026-12-07|11": "A",
+    "B|B2|2026-12-07|14": "A"
+  };
+
+  const painted = applyBrush("B", "B2", "2026-12-07", "P", seed, today, nowH);
+  assert.equal(painted.changed, true);
+  assert.equal(painted.cleared, false);
+  assert.equal(painted.marks["B|B2|2026-12-07|10"], "P");
+  assert.equal(painted.marks["B|B2|2026-12-07|11"], "P");
+  assert.equal(painted.marks["B|B2|2026-12-07|12"], "P");
+  assert.equal(painted.marks["B|B2|2026-12-07|14"], "P");
+  assert.equal(painted.marks["B|B2|2026-12-07|15"], "P");
+  assert.equal(painted.marks["B|B2|2026-12-07|16"], "P");
+
+  // Applying same brush again clears that day back to unmarked.
+  const toggledOff = applyBrush("B", "B2", "2026-12-07", "P", painted.marks, today, nowH);
+  assert.equal(toggledOff.changed, true);
+  assert.equal(toggledOff.cleared, true);
+  for (const h of [10, 11, 12, 14, 15, 16]) {
+    assert.equal(`B|B2|2026-12-07|${h}` in toggledOff.marks, false);
+  }
+
+  // Undo restores exact prior marks (including previously Absent hours and leaving previously unmarked hours absent).
+  const undoneCleared = restoreMarksSnapshot(toggledOff.marks, toggledOff.prev);
+  assert.deepEqual(undoneCleared, painted.marks);
+  const undonePainted = restoreMarksSnapshot(painted.marks, painted.prev);
+  assert.deepEqual(undonePainted, seed);
+
+  // Saturday 2026-12-12 paints Placement Activity (10) + WP (11) + CGVR (12), and mass bunk excludes from totals.
+  const satPresent = applyBrush("B", "B2", "2026-12-12", "P", {}, today, nowH);
+  assert.deepEqual(Object.keys(satPresent.marks).sort(), [
+    "B|B2|2026-12-12|10",
+    "B|B2|2026-12-12|11",
+    "B|B2|2026-12-12|12"
+  ]);
+  const satMass = applyBrush("B", "B2", "2026-12-12", "M", satPresent.marks, today, nowH);
+  const beforeMass = stats("B", "B2", {}, "2026-12-06", 0);
+  const afterMass = stats("B", "B2", satMass.marks, today, nowH);
+  assert.equal(afterMass["Placement Activity"].total, beforeMass["Placement Activity"].total - 1);
+  assert.equal(afterMass["Placement Activity"].mass, 1);
+
+  // Holidays, Sundays, and future days do nothing.
+  const holiday = applyBrush("B", "B2", "2026-12-25", "P", seed, "2027-01-10", 12);
+  assert.equal(holiday.changed, false);
+  assert.equal(holiday.blocked, "off");
+  assert.equal(holiday.reason, "Christmas and winter break");
+  assert.deepEqual(holiday.marks, seed);
+
+  const sunday = applyBrush("B", "B2", "2026-12-13", "P", seed, today, nowH);
+  assert.equal(sunday.changed, false);
+  assert.equal(sunday.blocked, "off");
+
+  const future = applyBrush("B", "B2", "2026-12-16", "P", seed, today, nowH);
+  assert.equal(future.changed, false);
+  assert.equal(future.blocked, "future");
+  assert.equal(future.reason, "Can't mark future days");
+  assert.deepEqual(future.marks, seed);
+});
+
+test("fillUnmarkedPast obeys 6 AM rule, never overwrites existing marks, and reports exact count for B2 on 2026-12-16 after 6 AM", () => {
+  // Fresh B2 device on 2026-12-16 at 06:00 AM -> effective today = 2026-12-16, 38 ended unmarked lectures (Dec 7-15).
+  const at6am = nowInfo(new Date(2026, 11, 16, 6, 0, 0));
+  const filled6am = fillUnmarkedPast("B", "B2", {}, at6am.today, at6am.nowH);
+  assert.equal(filled6am.count, 38);
+  assert.equal(Object.keys(filled6am.marks).length, 38);
+  assert.equal(Object.values(filled6am.marks).every(v => v === "P"), true);
+
+  // Undo restores back to completely unmarked {}.
+  assert.deepEqual(restoreMarksSnapshot(filled6am.marks, filled6am.prev), {});
+
+  // Never overwrites existing P, A, or M marks; skips today's unended lectures at 14:30.
+  const midDec16 = nowInfo(new Date(2026, 11, 16, 14, 30, 0)); // Dec 16 Wed for B2: 10 OS(ended), 11 WP(ended), 12-14 DAA Lab(ended), 15 CGVR(not ended)
+  const existing = {
+    "B|B2|2026-12-10|11": "A",
+    "B|B2|2026-12-09|12": "M",
+    "B|B2|2026-12-09|13": "M",
+    "B|B2|2026-12-08|11": "P"
+  };
+  const partialFill = fillUnmarkedPast("B", "B2", existing, midDec16.today, midDec16.nowH);
+  assert.equal(partialFill.marks["B|B2|2026-12-10|11"], "A");
+  assert.equal(partialFill.marks["B|B2|2026-12-09|12"], "M");
+  assert.equal(partialFill.marks["B|B2|2026-12-09|13"], "M");
+  assert.equal(partialFill.marks["B|B2|2026-12-08|11"], "P");
+  // 15:00 CGVR on 2026-12-16 has NOT ended at 14:30 -> stays unmarked
+  assert.equal("B|B2|2026-12-16|15" in partialFill.marks, false);
+  // Ended lectures on 2026-12-16 (4 hours) ARE marked
+  assert.equal(partialFill.marks["B|B2|2026-12-16|10"], "P");
+  assert.equal(partialFill.marks["B|B2|2026-12-16|12"], "P");
+  // Total up to 14:30 = 38 (Dec 7-15) + 4 (Dec 16 ended) - 4 (already marked) = 38 newly marked
+  assert.equal(partialFill.count, 38);
+
+  // adjacentLectureDay skips Sundays and Christmas break cleanly
+  assert.equal(adjacentLectureDay("B", "B2", "2026-12-12", 1), "2026-12-14");
+  assert.equal(adjacentLectureDay("B", "B2", "2026-12-14", -1), "2026-12-12");
+  assert.equal(adjacentLectureDay("B", "B2", "2026-12-24", 1), "2027-01-02");
 });
 
 console.log(`All ${passed} tests passed.`);
