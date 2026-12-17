@@ -725,6 +725,17 @@ button:not(:disabled):active {
   font-size: 15px;
 }
 
+.picker-label {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.picker-label + .seg {
+  margin-top: 0;
+}
+
 /* Calendar */
 .cal-card {
   padding: 16px;

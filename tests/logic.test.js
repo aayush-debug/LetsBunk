@@ -6,10 +6,15 @@ const path = require("path");
 const DATA = require("../js/data.js");
 const LOGIC = require("../js/logic.js");
 
-const { START, LAST, DIVS, SCHEDULE_OVERRIDES } = DATA;
+const { START, LAST, YEARS, BRANCHES, DIVS, SCHEDULE_OVERRIDES } = DATA;
 const {
   addDays,
+  saturdayOccurrence,
   nowInfo,
+  getBranchList,
+  getDivisionsForBranch,
+  getBatchesForDivision,
+  markKey,
   getLecturesForDate,
   blocksOn,
   overrideFor,
@@ -314,7 +319,7 @@ test("localStorage mark keys migrate from B1|date|hour to B|B1|date|hour", () =>
   });
   assert.deepEqual(deduped, { "B|B1|2026-12-08|11": "P" });
 
-  // Full v1 state migration infers div = "B" and migrates marks cleanly.
+  // Full v1 state migration infers branch = "Computers", div = "B", and migrates marks cleanly.
   const migratedState = migrateState({
     batch: "B1",
     marks: { "B1|2026-12-08|11": "P" },
@@ -322,6 +327,8 @@ test("localStorage mark keys migrate from B1|date|hour to B|B1|date|hour", () =>
   });
   assert.deepEqual(migratedState, {
     v: 2,
+    year: "SY",
+    branch: "Computers",
     division: "B",
     batch: "B1",
     marks: { "B|B1|2026-12-08|11": "P" },
@@ -839,6 +846,176 @@ test("fillUnmarkedPast obeys 6 AM rule, never overwrites existing marks, and rep
   assert.equal(adjacentLectureDay("B", "B2", "2026-12-12", 1), "2026-12-14");
   assert.equal(adjacentLectureDay("B", "B2", "2026-12-14", -1), "2026-12-12");
   assert.equal(adjacentLectureDay("B", "B2", "2026-12-24", 1), "2027-01-02");
+});
+
+test("BRANCHES structured timetable data and saturdayOccurrence helper", () => {
+  assert.deepEqual(YEARS, ["SY"]);
+  assert.deepEqual(getBranchList(), ["Computers", "IT"]);
+  assert.deepEqual(getDivisionsForBranch("Computers"), ["A", "B", "C"]);
+  assert.deepEqual(getDivisionsForBranch("IT"), ["A", "B"]);
+  assert.deepEqual(getBatchesForDivision("IT", "A"), ["A1", "A2", "A3"]);
+  assert.deepEqual(getBatchesForDivision("IT", "B"), ["B1", "B2", "B3"]);
+
+  // Every slot carries structured { start, end, sub, fac, room, type, batches }.
+  for (const br of getBranchList()) {
+    for (const div of getDivisionsForBranch(br)) {
+      const dCfg = BRANCHES[br].divisions[div];
+      for (const wd of [1, 2, 3, 4, 5]) {
+        for (const slot of dCfg.weekdays[wd]) {
+          assert.equal(typeof slot.start, "number");
+          assert.equal(typeof slot.end, "number");
+          assert.ok(slot.end > slot.start);
+          assert.equal(typeof slot.sub, "string");
+          assert.equal(typeof slot.fac, "string");
+          assert.ok(["lecture", "lab", "tutorial", "placement", "other"].includes(slot.type));
+          assert.ok(slot.batches === "all" || Array.isArray(slot.batches));
+        }
+      }
+    }
+  }
+
+  // saturdayOccurrence returns 0 on non-Saturdays and 1..5 on Saturdays of the month.
+  assert.equal(saturdayOccurrence("2026-12-14"), 0);
+  assert.equal(saturdayOccurrence("2026-12-13"), 0);
+  assert.equal(saturdayOccurrence("2026-12-05"), 1);
+  assert.equal(saturdayOccurrence("2026-12-12"), 2);
+  assert.equal(saturdayOccurrence("2026-12-19"), 3);
+  assert.equal(saturdayOccurrence("2026-12-26"), 4);
+  assert.equal(saturdayOccurrence("2027-01-02"), 1);
+  assert.equal(saturdayOccurrence("2027-01-30"), 5);
+});
+
+test("IT Div A and B have 23 Mon-Fri hours (17 common + 6 own batch), 3 Saturday hours, exact rooms, and 5th-Sat handling", () => {
+  for (const div of ["A", "B"]) {
+    for (const batch of getBatchesForDivision("IT", div)) {
+      let commonHours = 0;
+      let batchHours = 0;
+      const batchSubjects = [];
+
+      // Dec 14 (Mon) to Dec 18 (Fri) 2026
+      for (let i = 0; i < 5; i++) {
+        const d = addDays("2026-12-14", i);
+        const blocks = getLecturesForDate("IT", div, batch, d);
+        for (const b of blocks) {
+          if (b.type === "lab" || b.type === "tutorial") {
+            assert.equal(b.h, 2, `IT/${div}/${batch} ${b.sub} must be 2 hours`);
+            batchHours += b.h;
+            batchSubjects.push(b.sub);
+          } else {
+            commonHours += b.h;
+          }
+        }
+      }
+      assert.equal(commonHours, 17, `IT/${div}/${batch} expected 17 common Mon-Fri hours, got ${commonHours}`);
+      assert.equal(batchHours, 6, `IT/${div}/${batch} expected 6 batch Mon-Fri hours, got ${batchHours}`);
+      assert.equal(commonHours + batchHours, 23, `IT/${div}/${batch} expected 23 Mon-Fri hours`);
+      assert.deepEqual(batchSubjects.slice().sort(), ["AM-IV TUT", "CNS-LAB", "WP LAB"]);
+
+      // Saturdays: 1st/3rd vs 2nd/4th have 3 counted lectures (Placement Activity + 2 lectures), blank Sat afternoon.
+      const sat3 = getLecturesForDate("IT", div, batch, "2026-12-19"); // 3rd Sat
+      const sat1 = getLecturesForDate("IT", div, batch, "2027-01-02"); // 1st Sat
+      const sat2 = getLecturesForDate("IT", div, batch, "2027-01-09"); // 2nd Sat
+      assert.equal(sat3.reduce((s, x) => s + x.h, 0), 3);
+      assert.equal(sat1.reduce((s, x) => s + x.h, 0), 3);
+      assert.equal(sat2.reduce((s, x) => s + x.h, 0), 3);
+      assert.equal(sat3[0].sub, "Placement Activity");
+      assert.equal(sat2[0].sub, "Placement Activity");
+
+      // IT effective start is 2026-12-14 -> Dec 7..12 return no lectures.
+      assert.deepEqual(getLecturesForDate("IT", div, batch, "2026-12-10"), []);
+      assert.deepEqual(getLecturesForDate("IT", div, batch, "2026-12-11"), []);
+      assert.deepEqual(getLecturesForDate("IT", div, batch, "2026-12-12"), []);
+      assert.equal(dayColor("IT", div, batch, "2026-12-10", {}).reason, "Starts 14 Dec");
+
+      // 5th Saturday has no lectures.
+      assert.deepEqual(getLecturesForDate("IT", div, batch, "2027-01-30"), []);
+    }
+  }
+
+  // Spot-check batch isolation, faculty codes, and rooms for IT Div A and Div B.
+  assert.deepEqual(
+    getLecturesForDate("IT", "A", "A1", "2026-12-14").map(b => [b.s, b.h, b.sub, b.fac, b.room]),
+    [
+      [10, 2, "AM-IV TUT", "SAB", "R-303"],
+      [12, 1, "CALD", "TEM", "R-301"],
+      [14, 1, "CNS", "PGT", "R-301"],
+      [15, 1, "AM-IV", "SAB", "R-301"]
+    ]
+  );
+  assert.deepEqual(
+    getLecturesForDate("IT", "A", "A2", "2026-12-14").slice(0, 1).map(b => [b.sub, b.fac, b.room]),
+    [["WP LAB", "CHR", "S-301"]]
+  );
+  assert.deepEqual(
+    getLecturesForDate("IT", "B", "B1", "2026-12-18").map(b => [b.s, b.h, b.sub, b.fac, b.room]),
+    [
+      [11, 1, "PFM", "PRN", "R-302"],
+      [12, 2, "CNS-LAB", "ARA", "S-101A"],
+      [15, 1, "WP", "CHR", "R-302"],
+      [16, 1, "CALD", "TEM", "R-302"]
+    ]
+  );
+  assert.deepEqual(
+    getLecturesForDate("IT", "B", "B2", "2026-12-17").slice(0, 1).map(b => [b.sub, b.fac, b.room]),
+    [["CNS-LAB", "SW", "S-101A"]]
+  );
+  assert.deepEqual(
+    getLecturesForDate("IT", "B", "B3", "2026-12-18").find(b => b.s === 12),
+    {
+      date: "2026-12-18",
+      s: 12,
+      h: 2,
+      end: 14,
+      sub: "WP LAB",
+      fac: "CHR",
+      room: "S-301",
+      type: "lab",
+      override: false,
+      ids: ["IT|B|B3|2026-12-18|12", "IT|B|B3|2026-12-18|13"]
+    }
+  );
+});
+
+test("pre-branch Computers saved data migrates safely and IT marks stay isolated per branch/batch", () => {
+  const preBranchRaw = JSON.stringify({
+    v: 2,
+    division: "B",
+    batch: "B2",
+    marks: { "B|B2|2026-12-08|11": "P", "B|B2|2026-12-14|10": "P" },
+    welcomeDismissed: true,
+    calMonth: "2026-12",
+    savedAt: 5000,
+    "overrides-v2": true,
+    overrideNotice: false
+  });
+  const parsed = parseState(preBranchRaw);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.state.branch, "Computers");
+  assert.equal(parsed.state.division, "B");
+  assert.equal(parsed.state.batch, "B2");
+  assert.deepEqual(parsed.state.marks, { "B|B2|2026-12-08|11": "P", "B|B2|2026-12-14|10": "P" });
+
+  // IT Div A batch A1 marks never collide with Computers Div A batch A1 marks.
+  const combinedMarks = {
+    [markKey("Computers", "A", "A1", "2026-12-14", 11)]: "P",
+    [markKey("IT", "A", "A1", "2026-12-14", 10)]: "P",
+    [markKey("IT", "A", "A1", "2026-12-14", 11)]: "P"
+  };
+  assert.equal(isFirstRun("IT", "A", "A1", combinedMarks), false);
+  assert.equal(isFirstRun("IT", "A", "A2", combinedMarks), true);
+
+  const itStatsA1 = stats("IT", "A", "A1", combinedMarks, "2026-12-14", 12);
+  assert.equal(itStatsA1["AM-IV TUT"].att, 2);
+  assert.equal(itStatsA1["AM-IV TUT"].held, 2);
+
+  // Brush & fillUnmarkedPast work cleanly on IT marks without affecting Computers marks.
+  const brushed = applyBrush("IT", "B", "B2", "2026-12-19", "P", combinedMarks, "2026-12-20", 9);
+  assert.equal(brushed.changed, true);
+  assert.equal(brushed.marks["B|B2|2026-12-19|10"], undefined);
+  assert.equal(brushed.marks["IT|B|B2|2026-12-19|10"], "P");
+  assert.equal(brushed.marks["IT|B|B2|2026-12-19|11"], "P");
+  assert.equal(brushed.marks["IT|B|B2|2026-12-19|12"], "P");
+  assert.equal(combinedMarks["A|A1|2026-12-14|11"], "P");
 });
 
 console.log(`All ${passed} tests passed.`);

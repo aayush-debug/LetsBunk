@@ -5,9 +5,9 @@
     ? require("./data.js")
     : root.LetsBunkData;
 
-  const { START, LAST, OFF_R, DIVS, SCHEDULE_OVERRIDES } = DATA;
+  const { START, LAST, OFF_R, BRANCHES, DIVS, SCHEDULE_OVERRIDES, YEARS, DEFAULT_BRANCH } = DATA;
   const VALID_MONTHS = ["2026-12", "2027-01", "2027-02", "2027-03", "2027-04"];
-  const OVERRIDE_CLEAR_PAIRS = new Set(["B|2026-12-10", "A|2026-12-11", "C|2026-12-11"]);
+  const OVERRIDE_CLEAR_PAIRS = new Set(["Computers|B|2026-12-10", "Computers|A|2026-12-11", "Computers|C|2026-12-11"]);
 
   const pad = n => String(n).padStart(2, "0");
   const D = s => new Date(s + "T00:00:00Z");
@@ -16,6 +16,13 @@
     const d = D(s);
     d.setUTCDate(d.getUTCDate() + n);
     return d.toISOString().slice(0, 10);
+  }
+
+  // Returns 1..5 for Saturday occurrence in the month, or 0 if not a Saturday.
+  function saturdayOccurrence(date) {
+    const d = D(date);
+    if (d.getUTCDay() !== 6) return 0;
+    return Math.ceil(d.getUTCDate() / 7);
   }
 
   // The new day starts at 6:00 AM, not midnight.
@@ -37,50 +44,158 @@
     }
   }
 
-  function overrideFor(div, date) {
-    if (date < START || date > LAST || OFF[date]) return null;
+  function isBranchName(x) {
+    return !!(x && typeof x === "string" && Object.prototype.hasOwnProperty.call(BRANCHES, x));
+  }
+
+  function getBranchList() {
+    return Object.keys(BRANCHES);
+  }
+
+  function getDivisionsForBranch(branch) {
+    const b = BRANCHES[branch];
+    return b ? Object.keys(b.divisions) : [];
+  }
+
+  function getBatchesForDivision(branch, division) {
+    const b = BRANCHES[branch];
+    const div = b && b.divisions[division];
+    return div ? (div.batches || []) : [];
+  }
+
+  function branchStartDate(branch, division) {
+    const b = BRANCHES[branch];
+    if (!b) return START;
+    const div = division && b.divisions[division];
+    return (div && div.start) || b.start || START;
+  }
+
+  // Computers uses legacy 4-part "div|batch|date|hour" so pre-update marks and tests stay 100% intact.
+  // Other branches (e.g. IT) use 5-part "branch|div|batch|date|hour" so division/batch codes never collide.
+  function markKey(branch, division, batch, date, hour) {
+    if (!branch || branch === DEFAULT_BRANCH) {
+      return division + "|" + (batch || "-") + "|" + date + "|" + hour;
+    }
+    return branch + "|" + division + "|" + (batch || "-") + "|" + date + "|" + hour;
+  }
+
+  function resolveCtx(args) {
+    if (isBranchName(args[0])) {
+      return {
+        branch: args[0],
+        division: args[1],
+        batch: args[2],
+        rest: args.slice(3)
+      };
+    }
+    return {
+      branch: DEFAULT_BRANCH,
+      division: args[0],
+      batch: args[1],
+      rest: args.slice(2)
+    };
+  }
+
+  function normalizeOverrideSlot(raw) {
+    if (Array.isArray(raw)) {
+      const [start, hours, pair] = raw;
+      const [sub, fac] = String(pair).split("|");
+      return {
+        start,
+        end: start + hours,
+        sub,
+        fac: fac || "-",
+        room: null,
+        type: "lecture",
+        batches: "all"
+      };
+    }
+    return {
+      start: raw.start,
+      end: raw.end,
+      sub: raw.sub,
+      fac: raw.fac || "-",
+      room: raw.room || null,
+      type: raw.type || "lecture",
+      batches: raw.batches || "all"
+    };
+  }
+
+  function overrideFor(...args) {
+    let branch;
+    let div;
+    let date;
+    if (isBranchName(args[0])) {
+      [branch, div, date] = args;
+    } else {
+      branch = DEFAULT_BRANCH;
+      [div, date] = args;
+    }
+    const effStart = branchStartDate(branch, div);
+    if (date < effStart || date > LAST || OFF[date]) return null;
     const d = D(date);
     const wd = d.getUTCDay();
     if (wd === 0) return null;
-    if (wd === 6 && Math.ceil(d.getUTCDate() / 7) > 4) return null;
+    if (wd === 6 && saturdayOccurrence(date) > 4) return null;
     const byDate = SCHEDULE_OVERRIDES && SCHEDULE_OVERRIDES[date];
-    return (byDate && byDate[div]) || null;
+    if (!byDate) return null;
+    if (byDate[branch] && byDate[branch][div]) return byDate[branch][div];
+    if (branch === DEFAULT_BRANCH && Array.isArray(byDate[div])) return byDate[div];
+    return null;
   }
 
-  function getLecturesForDate(division, batch, date, opts) {
-    if (date < START || date > LAST || OFF[date]) return [];
-    const divData = DIVS[division];
+  function getLecturesForDate(...args) {
+    const ctx = resolveCtx(args);
+    const [date, opts] = ctx.rest;
+    const branch = (opts && opts.branch) || ctx.branch;
+    const division = ctx.division;
+    const batch = ctx.batch;
+
+    const branchCfg = BRANCHES[branch];
+    const divData = branchCfg && branchCfg.divisions[division];
     if (!divData) return [];
-    const bi = divData.batches.indexOf(batch);
-    if (bi < 0) return [];
+
+    const effStart = divData.start || branchCfg.start || START;
+    if (date < effStart || date > LAST || OFF[date]) return [];
+
+    const batches = divData.batches || [];
+    if (batches.length > 0 && !batches.includes(batch)) return [];
 
     const d = D(date);
     const wd = d.getUTCDay();
     if (wd === 0) return [];
-    if (wd === 6 && Math.ceil(d.getUTCDate() / 7) > 4) return [];
+    const satNum = saturdayOccurrence(date);
+    if (wd === 6 && satNum > 4) return [];
 
     const useOverrides = !opts || opts.useOverrides !== false;
-    const ov = useOverrides ? overrideFor(division, date) : null;
-    let t;
+    const ov = useOverrides ? overrideFor(branch, division, date) : null;
+    let rawSlots;
     if (ov) {
-      t = ov;
+      rawSlots = ov.map(normalizeOverrideSlot);
     } else if (wd === 6) {
-      const n = Math.ceil(d.getUTCDate() / 7);
-      t = [...divData.sat, ...(n % 2 ? divData.sat13 : divData.sat24)];
+      rawSlots = satNum % 2 ? (divData.sat13 || []) : (divData.sat24 || []);
     } else {
-      t = divData.tt[wd] || [];
+      rawSlots = (divData.weekdays && divData.weekdays[wd]) || [];
     }
 
-    return t.map(([s, h, ...x]) => {
-      const [sub, fac] = (x.length > 1 ? x[bi] : x[0]).split("|");
+    const matching = rawSlots.filter(slot =>
+      slot.batches === "all" || (batches.length > 0 && Array.isArray(slot.batches) && slot.batches.includes(batch))
+    );
+    matching.sort((a, b) => a.start - b.start);
+
+    return matching.map(slot => {
+      const h = slot.end - slot.start;
       return {
         date,
-        s,
+        s: slot.start,
         h,
-        sub,
-        fac,
+        end: slot.end,
+        sub: slot.sub,
+        fac: slot.fac || "-",
+        room: slot.room || null,
+        type: slot.type || "lecture",
         override: !!ov,
-        ids: Array.from({ length: h }, (_, i) => division + "|" + batch + "|" + date + "|" + (s + i))
+        ids: Array.from({ length: h }, (_, i) => markKey(branch, division, batch, date, slot.start + i))
       };
     });
   }
@@ -121,18 +236,25 @@
     };
   }
 
-  // Per-subject numbers. Each hour = 1 lecture, labs = 2. Mass-bunked lectures are dropped from the total.
+  // Per-subject numbers. Each hour = 1 lecture, labs/tutorials = 2. Mass-bunked lectures are dropped from totals.
   // Unmarked past lectures count as missed until the student marks them.
-  function stats(div, batch, marks, today, nowH, opts) {
+  function stats(...args) {
+    const ctx = resolveCtx(args);
+    let [marks, today, nowH, opts] = ctx.rest;
+    const branch = (opts && opts.branch) || ctx.branch;
+    const div = ctx.division;
+    const batch = ctx.batch;
+
     if (today === undefined || nowH === undefined) {
       const info = nowInfo();
       if (today === undefined) today = info.today;
       if (nowH === undefined) nowH = info.nowH;
     }
+    const effStart = branchStartDate(branch, div);
     const mMap = marks || {};
     const S = {};
-    for (let d = START; d <= LAST; d = addDays(d, 1)) {
-      for (const b of getLecturesForDate(div, batch, d, opts)) {
+    for (let d = effStart; d <= LAST; d = addDays(d, 1)) {
+      for (const b of getLecturesForDate(branch, div, batch, d, opts)) {
         const s = (S[b.sub] ??= { sub: b.sub, total: 0, att: 0, miss: 0, unm: 0, mass: 0, held: 0 });
         const m = mk(mMap, b);
         if (m === "M") {
@@ -216,19 +338,39 @@
     };
   }
 
-  function pastDays(div, batch, today, asc) {
+  function pastDays(...args) {
+    const ctx = resolveCtx(args);
+    let [today, asc] = ctx.rest;
     if (today === undefined) today = nowInfo().today;
+    const effStart = branchStartDate(ctx.branch, ctx.division);
     const a = [];
-    for (let d = START; d <= today && d <= LAST; d = addDays(d, 1)) {
-      if (getLecturesForDate(div, batch, d).length) a.push(d);
+    for (let d = effStart; d <= today && d <= LAST; d = addDays(d, 1)) {
+      if (getLecturesForDate(ctx.branch, ctx.division, ctx.batch, d).length) a.push(d);
     }
     return asc ? a : a.reverse();
   }
 
-  function dayColor(div, batch, date, marks) {
-    const blocks = getLecturesForDate(div, batch, date);
+  function dayColor(...args) {
+    const ctx = resolveCtx(args);
+    const [date, marks] = ctx.rest;
+    const blocks = getLecturesForDate(ctx.branch, ctx.division, ctx.batch, date);
     if (!blocks.length) {
-      const reason = OFF[date] || (D(date).getUTCDay() === 0 ? "Sunday" : date < START || date > LAST ? "Outside term" : "No lectures");
+      const effStart = branchStartDate(ctx.branch, ctx.division);
+      const satNum = saturdayOccurrence(date);
+      let reason;
+      if (OFF[date]) {
+        reason = OFF[date];
+      } else if (date < START || date > LAST) {
+        reason = "Outside term";
+      } else if (D(date).getUTCDay() === 0) {
+        reason = "Sunday";
+      } else if (date < effStart) {
+        reason = `Starts ${effStart.slice(8, 10)} Dec`;
+      } else if (satNum === 5) {
+        reason = "5th Saturday (timetable doesn't specify lectures)";
+      } else {
+        reason = "No lectures";
+      }
       return { color: "off", symbol: "", reason };
     }
 
@@ -267,6 +409,8 @@
   function emptyState() {
     return {
       v: 2,
+      year: YEARS[0] || "SY",
+      branch: null,
       division: null,
       batch: null,
       marks: {},
@@ -281,17 +425,26 @@
   function migrateMarks(marks) {
     const out = {};
     if (!marks || typeof marks !== "object" || Array.isArray(marks)) return out;
-    // Copy valid 4-part keys first so they take precedence over stale legacy keys.
+    // Copy valid 5-part keys ("Branch|Div|Batch|Date|Hour") and 4-part Computers keys ("Div|Batch|Date|Hour") first.
     for (const [k, v] of Object.entries(marks)) {
       if (v !== "P" && v !== "A" && v !== "M") continue;
       const parts = k.split("|");
-      if (parts.length === 4) {
+      if (parts.length === 5) {
+        const [br, div, batch, date, hour] = parts;
+        const bCfg = BRANCHES[br];
+        const dCfg = bCfg && bCfg.divisions[div];
+        const bValid = dCfg && ((dCfg.batches || []).length === 0 ? batch === "-" : dCfg.batches.includes(batch));
+        if (bValid && /^\d{4}-\d{2}-\d{2}$/.test(date) && /^\d+$/.test(hour)) {
+          out[markKey(br, div, batch === "-" ? null : batch, date, hour)] = v;
+        }
+      } else if (parts.length === 4) {
         const [div, batch, date, hour] = parts;
         if (DIVS[div] && DIVS[div].batches.includes(batch) && /^\d{4}-\d{2}-\d{2}$/.test(date) && /^\d+$/.test(hour)) {
           out[k] = v;
         }
       }
     }
+    // Upgrade 3-part legacy v1 keys ("B1|2026-12-08|10" -> "B|B1|2026-12-08|10").
     for (const [k, v] of Object.entries(marks)) {
       if (v !== "P" && v !== "A" && v !== "M") continue;
       const parts = k.split("|");
@@ -311,9 +464,25 @@
     const st = emptyState();
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return st;
 
+    if (typeof raw.year === "string" && YEARS.includes(raw.year)) st.year = raw.year;
+
+    const rawBranch = typeof raw.branch === "string" ? raw.branch : null;
     const rawDiv = typeof raw.division === "string" ? raw.division : (typeof raw.div === "string" ? raw.div : null);
-    if (rawDiv && DIVS[rawDiv]) st.division = rawDiv;
-    if (typeof raw.batch === "string") st.batch = raw.batch;
+    const rawBatch = typeof raw.batch === "string" ? raw.batch : null;
+
+    if (rawBranch && BRANCHES[rawBranch]) {
+      st.branch = rawBranch;
+    } else if (rawDiv || rawBatch || (raw.marks && typeof raw.marks === "object" && Object.keys(raw.marks).length > 0)) {
+      // Pre-branch-update data belongs to Computers.
+      st.branch = DEFAULT_BRANCH;
+    }
+
+    const activeBranchCfg = st.branch ? BRANCHES[st.branch] : null;
+    if (activeBranchCfg && rawDiv && activeBranchCfg.divisions[rawDiv]) {
+      st.division = rawDiv;
+    }
+    if (rawBatch) st.batch = rawBatch;
+
     if (typeof raw.welcomeDismissed === "boolean") st.welcomeDismissed = raw.welcomeDismissed;
     if (typeof raw["overrides-v2"] === "boolean") st["overrides-v2"] = raw["overrides-v2"];
     if (typeof raw.overrideNotice === "boolean") st.overrideNotice = raw.overrideNotice;
@@ -330,15 +499,23 @@
 
     st.marks = migrateMarks(raw.marks);
 
-    // Infer division for v1 state where only batch (e.g. "B1") was saved.
-    if (!st.division && st.batch) {
+    // Infer division for v1 state where only batch (e.g. "B1") was saved under Computers.
+    if ((!st.division) && st.batch && (!st.branch || st.branch === DEFAULT_BRANCH)) {
       const guess = st.batch[0];
       if (DIVS[guess] && DIVS[guess].batches.includes(st.batch)) {
+        st.branch = DEFAULT_BRANCH;
         st.division = guess;
       } else {
         st.batch = null;
       }
-    } else if (st.division && st.batch && !DIVS[st.division].batches.includes(st.batch)) {
+    } else if (activeBranchCfg && st.division) {
+      const batches = activeBranchCfg.divisions[st.division].batches || [];
+      if (batches.length === 0) {
+        st.batch = null;
+      } else if (st.batch && !batches.includes(st.batch)) {
+        st.batch = null;
+      }
+    } else if (!st.division) {
       st.batch = null;
     }
     return st;
@@ -352,6 +529,8 @@
     const clean = migrateState(state);
     return JSON.stringify({
       v: 2,
+      year: clean.year,
+      branch: clean.branch,
       division: clean.division,
       batch: clean.batch,
       marks: clean.marks,
@@ -376,15 +555,19 @@
     if (!isPlainObject(raw)) {
       return { ok: false, error: "invalid_shape", raw: rawText };
     }
-    const looksLikeState = raw.v === 2 || "division" in raw || "div" in raw || "batch" in raw || "marks" in raw;
+    const looksLikeState = raw.v === 2 || "branch" in raw || "division" in raw || "div" in raw || "batch" in raw || "marks" in raw;
     if (!looksLikeState) {
       return { ok: false, error: "unrecognized_format", raw: rawText };
     }
     if ("marks" in raw && raw.marks != null && !isPlainObject(raw.marks)) {
       return { ok: false, error: "invalid_marks", raw: rawText };
     }
+    if (raw.branch != null && (typeof raw.branch !== "string" || !BRANCHES[raw.branch])) {
+      return { ok: false, error: "invalid_branch", raw: rawText };
+    }
+    const checkBranch = raw.branch || DEFAULT_BRANCH;
     const rawDiv = raw.division !== undefined ? raw.division : raw.div;
-    if (rawDiv != null && (typeof rawDiv !== "string" || !DIVS[rawDiv])) {
+    if (rawDiv != null && (typeof rawDiv !== "string" || !BRANCHES[checkBranch].divisions[rawDiv])) {
       return { ok: false, error: "invalid_division", raw: rawText };
     }
     const clean = migrateState(raw);
@@ -406,7 +589,7 @@
     if (sa.savedAt !== sb.savedAt) {
       return sa.savedAt > sb.savedAt ? sa : sb;
     }
-    const score = s => Object.keys(s.marks).length * 10 + (s.division && s.batch ? 2 : 0) + (s.welcomeDismissed ? 1 : 0);
+    const score = s => Object.keys(s.marks).length * 10 + (s.division ? 2 : 0) + (s.welcomeDismissed ? 1 : 0);
     return score(sb) > score(sa) ? sb : sa;
   }
 
@@ -423,19 +606,22 @@
 
   function markDivAndDate(key) {
     const parts = String(key).split("|");
+    if (parts.length === 5) {
+      return { branch: parts[0], div: parts[1], date: parts[3] };
+    }
     if (parts.length === 4) {
-      return { div: parts[0], date: parts[2] };
+      return { branch: DEFAULT_BRANCH, div: parts[0], date: parts[2] };
     }
     if (parts.length === 3) {
       const batch = parts[0];
       const guess = batch && batch[0];
       const div = DIVS[guess] && DIVS[guess].batches.includes(batch) ? guess : "B";
-      return { div, date: parts[1] };
+      return { branch: DEFAULT_BRANCH, div, date: parts[1] };
     }
     return null;
   }
 
-  // One-time migration: clears marks on overridden circular dates (Div B 2026-12-10; Div A & C 2026-12-11)
+  // One-time migration: clears Computers marks on overridden circular dates (Div B 2026-12-10; Div A & C 2026-12-11)
   // before returning them in `cleared` for backup under CLEARED_OVERRIDES_KEY.
   function applyOverrideClearMigration(rawOrState) {
     const state = migrateState(rawOrState);
@@ -450,7 +636,7 @@
     const kept = {};
     for (const [k, v] of Object.entries(rawMarks || {})) {
       const info = markDivAndDate(k);
-      if (info && OVERRIDE_CLEAR_PAIRS.has(info.div + "|" + info.date)) {
+      if (info && OVERRIDE_CLEAR_PAIRS.has(info.branch + "|" + info.div + "|" + info.date)) {
         cleared[k] = v;
       } else {
         kept[k] = v;
@@ -467,11 +653,22 @@
     return { state: nextState, cleared, didClear };
   }
 
-  function isFirstRun(division, batch, marks) {
-    if (!division || !batch || !DIVS[division] || !DIVS[division].batches.includes(batch)) {
-      return true;
-    }
-    const prefix = division + "|" + batch + "|";
+  function isFirstRun(...args) {
+    const ctx = resolveCtx(args);
+    const [marks] = ctx.rest;
+    const branch = ctx.branch;
+    const division = ctx.division;
+    const batch = ctx.batch;
+
+    const bCfg = BRANCHES[branch];
+    const dCfg = bCfg && bCfg.divisions[division];
+    if (!dCfg) return true;
+    const batches = dCfg.batches || [];
+    if (batches.length > 0 && !batches.includes(batch)) return true;
+
+    const prefix = branch === DEFAULT_BRANCH
+      ? division + "|" + (batch || "-") + "|"
+      : branch + "|" + division + "|" + (batch || "-") + "|";
     for (const [k, v] of Object.entries(marks || {})) {
       if (k.indexOf(prefix) === 0 && (v === "P" || v === "A" || v === "M" || v === "C")) {
         return false;
@@ -480,7 +677,9 @@
     return true;
   }
 
-  function applyBrush(division, batch, date, brush, marks, today, nowH) {
+  function applyBrush(...args) {
+    const ctx = resolveCtx(args);
+    let [date, brush, marks, today, nowH] = ctx.rest;
     if (today === undefined || nowH === undefined) {
       const info = nowInfo();
       if (today === undefined) today = info.today;
@@ -491,9 +690,9 @@
       return { changed: false, blocked: "invalid", reason: "Invalid brush", marks: nextMarks, prev: {} };
     }
 
-    const blocks = getLecturesForDate(division, batch, date);
+    const blocks = getLecturesForDate(ctx.branch, ctx.division, ctx.batch, date);
     if (!blocks.length) {
-      const dc = dayColor(division, batch, date, marks);
+      const dc = dayColor(ctx.branch, ctx.division, ctx.batch, date, marks);
       return { changed: false, blocked: "off", reason: dc.reason || "No lectures", marks: nextMarks, prev: {} };
     }
     if (date > today) {
@@ -530,18 +729,21 @@
     return nextMarks;
   }
 
-  function fillUnmarkedPast(division, batch, marks, today, nowH) {
+  function fillUnmarkedPast(...args) {
+    const ctx = resolveCtx(args);
+    let [marks, today, nowH] = ctx.rest;
     if (today === undefined || nowH === undefined) {
       const info = nowInfo();
       if (today === undefined) today = info.today;
       if (nowH === undefined) nowH = info.nowH;
     }
+    const effStart = branchStartDate(ctx.branch, ctx.division);
     const nextMarks = { ...(marks || {}) };
     const prev = {};
     let count = 0;
 
-    for (let d = START; d <= today && d <= LAST; d = addDays(d, 1)) {
-      for (const b of getLecturesForDate(division, batch, d)) {
+    for (let d = effStart; d <= today && d <= LAST; d = addDays(d, 1)) {
+      for (const b of getLecturesForDate(ctx.branch, ctx.division, ctx.batch, d)) {
         if (!ended(b, today, nowH)) continue;
         for (const id of b.ids) {
           if (!nextMarks[id]) {
@@ -555,11 +757,14 @@
     return { count, changed: count > 0, marks: nextMarks, prev };
   }
 
-  function adjacentLectureDay(division, batch, date, dir) {
+  function adjacentLectureDay(...args) {
+    const ctx = resolveCtx(args);
+    const [date, dir] = ctx.rest;
+    const effStart = branchStartDate(ctx.branch, ctx.division);
     const step = dir < 0 ? -1 : 1;
     let d = addDays(date, step);
-    while (d >= START && d <= LAST) {
-      if (getLecturesForDate(division, batch, d).length > 0) return d;
+    while (d >= effStart && d <= LAST) {
+      if (getLecturesForDate(ctx.branch, ctx.division, ctx.batch, d).length > 0) return d;
       d = addDays(d, step);
     }
     return null;
@@ -569,8 +774,14 @@
     pad,
     D,
     addDays,
+    saturdayOccurrence,
     nowInfo,
     OFF,
+    getBranchList,
+    getDivisionsForBranch,
+    getBatchesForDivision,
+    branchStartDate,
+    markKey,
     getLecturesForDate,
     blocksOn,
     mk,
