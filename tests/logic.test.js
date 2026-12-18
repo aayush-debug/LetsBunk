@@ -921,11 +921,24 @@ test("IT Div A and B have 23 Mon-Fri hours (17 common + 6 own batch), 3 Saturday
       assert.equal(sat3[0].sub, "Placement Activity");
       assert.equal(sat2[0].sub, "Placement Activity");
 
-      // IT effective start is 2026-12-14 -> Dec 7..12 return no lectures.
-      assert.deepEqual(getLecturesForDate("IT", div, batch, "2026-12-10"), []);
-      assert.deepEqual(getLecturesForDate("IT", div, batch, "2026-12-11"), []);
-      assert.deepEqual(getLecturesForDate("IT", div, batch, "2026-12-12"), []);
-      assert.equal(dayColor("IT", div, batch, "2026-12-10", {}).reason, "Starts 14 Dec");
+      // IT effective start is 2026-12-07 -> Dec 7..12 follow the regular weekday and 2nd-Saturday timetable, with no Computers overrides.
+      assert.deepEqual(
+        getLecturesForDate("IT", div, batch, "2026-12-07").map(b => [b.s, b.h, b.sub, b.fac, b.room]),
+        getLecturesForDate("IT", div, batch, "2026-12-14").map(b => [b.s, b.h, b.sub, b.fac, b.room])
+      );
+      assert.deepEqual(
+        getLecturesForDate("IT", div, batch, "2026-12-10").map(b => [b.s, b.h, b.sub, b.fac, b.room]),
+        getLecturesForDate("IT", div, batch, "2026-12-17").map(b => [b.s, b.h, b.sub, b.fac, b.room])
+      );
+      assert.deepEqual(
+        getLecturesForDate("IT", div, batch, "2026-12-11").map(b => [b.s, b.h, b.sub, b.fac, b.room]),
+        getLecturesForDate("IT", div, batch, "2026-12-18").map(b => [b.s, b.h, b.sub, b.fac, b.room])
+      );
+      assert.deepEqual(
+        getLecturesForDate("IT", div, batch, "2026-12-12").map(b => [b.s, b.h, b.sub, b.fac, b.room]),
+        sat2.map(b => [b.s, b.h, b.sub, b.fac, b.room])
+      );
+      assert.equal(dayColor("IT", div, batch, "2026-12-06", {}).reason, "Outside term");
 
       // 5th Saturday has no lectures.
       assert.deepEqual(getLecturesForDate("IT", div, batch, "2027-01-30"), []);
@@ -1006,7 +1019,7 @@ test("pre-branch Computers saved data migrates safely and IT marks stay isolated
 
   const itStatsA1 = stats("IT", "A", "A1", combinedMarks, "2026-12-14", 12);
   assert.equal(itStatsA1["AM-IV TUT"].att, 2);
-  assert.equal(itStatsA1["AM-IV TUT"].held, 2);
+  assert.equal(itStatsA1["AM-IV TUT"].held, 4);
 
   // Brush & fillUnmarkedPast work cleanly on IT marks without affecting Computers marks.
   const brushed = applyBrush("IT", "B", "B2", "2026-12-19", "P", combinedMarks, "2026-12-20", 9);
