@@ -70,6 +70,15 @@
     return (div && div.start) || b.start || START;
   }
 
+  function branchEndDate(branch, division) {
+    const b = BRANCHES[branch];
+    if (!b) return LAST;
+    const div = division && b.divisions[division];
+    if (div && Object.prototype.hasOwnProperty.call(div, "end")) return div.end;
+    if (Object.prototype.hasOwnProperty.call(b, "end")) return b.end;
+    return LAST;
+  }
+
   // Computers uses legacy 4-part "div|batch|date|hour" so pre-update marks and tests stay 100% intact.
   // Other branches (e.g. IT) use 5-part "branch|div|batch|date|hour" so division/batch codes never collide.
   function markKey(branch, division, batch, date, hour) {
@@ -132,7 +141,8 @@
       [div, date] = args;
     }
     const effStart = branchStartDate(branch, div);
-    if (date < effStart || date > LAST || OFF[date]) return null;
+    const effEnd = branchEndDate(branch, div);
+    if (date < effStart || (effEnd && date > effEnd) || OFF[date]) return null;
     const d = D(date);
     const wd = d.getUTCDay();
     if (wd === 0) return null;
@@ -156,7 +166,8 @@
     if (!divData) return [];
 
     const effStart = divData.start || branchCfg.start || START;
-    if (date < effStart || date > LAST || OFF[date]) return [];
+    const effEnd = branchEndDate(branch, division);
+    if (date < effStart || (effEnd && date > effEnd) || OFF[date]) return [];
 
     const batches = divData.batches || [];
     if (batches.length > 0 && !batches.includes(batch)) return [];
@@ -343,8 +354,9 @@
     let [today, asc] = ctx.rest;
     if (today === undefined) today = nowInfo().today;
     const effStart = branchStartDate(ctx.branch, ctx.division);
+    const effEnd = branchEndDate(ctx.branch, ctx.division);
     const a = [];
-    for (let d = effStart; d <= today && d <= LAST; d = addDays(d, 1)) {
+    for (let d = effStart; d <= today && (!effEnd || d <= effEnd); d = addDays(d, 1)) {
       if (getLecturesForDate(ctx.branch, ctx.division, ctx.batch, d).length) a.push(d);
     }
     return asc ? a : a.reverse();
@@ -356,11 +368,12 @@
     const blocks = getLecturesForDate(ctx.branch, ctx.division, ctx.batch, date);
     if (!blocks.length) {
       const effStart = branchStartDate(ctx.branch, ctx.division);
+      const effEnd = branchEndDate(ctx.branch, ctx.division);
       const satNum = saturdayOccurrence(date);
       let reason;
       if (OFF[date]) {
         reason = OFF[date];
-      } else if (date < START || date > LAST) {
+      } else if (date < START || (effEnd && date > effEnd)) {
         reason = "Outside term";
       } else if (D(date).getUTCDay() === 0) {
         reason = "Sunday";
@@ -738,11 +751,12 @@
       if (nowH === undefined) nowH = info.nowH;
     }
     const effStart = branchStartDate(ctx.branch, ctx.division);
+    const effEnd = branchEndDate(ctx.branch, ctx.division);
     const nextMarks = { ...(marks || {}) };
     const prev = {};
     let count = 0;
 
-    for (let d = effStart; d <= today && d <= LAST; d = addDays(d, 1)) {
+    for (let d = effStart; d <= today && (!effEnd || d <= effEnd); d = addDays(d, 1)) {
       for (const b of getLecturesForDate(ctx.branch, ctx.division, ctx.batch, d)) {
         if (!ended(b, today, nowH)) continue;
         for (const id of b.ids) {
@@ -761,9 +775,11 @@
     const ctx = resolveCtx(args);
     const [date, dir] = ctx.rest;
     const effStart = branchStartDate(ctx.branch, ctx.division);
+    const effEnd = branchEndDate(ctx.branch, ctx.division);
+    const maxEnd = effEnd || (date > "2027-04-30" ? addDays(date, 31) : "2027-04-30");
     const step = dir < 0 ? -1 : 1;
     let d = addDays(date, step);
-    while (d >= effStart && d <= LAST) {
+    while (d >= effStart && d <= maxEnd) {
       if (getLecturesForDate(ctx.branch, ctx.division, ctx.batch, d).length > 0) return d;
       d = addDays(d, step);
     }
@@ -781,6 +797,7 @@
     getDivisionsForBranch,
     getBatchesForDivision,
     branchStartDate,
+    branchEndDate,
     markKey,
     getLecturesForDate,
     blocksOn,

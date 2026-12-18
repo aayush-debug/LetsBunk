@@ -222,6 +222,7 @@
       label: "IT",
       shortLabel: "IT",
       start: "2026-12-14",
+      end: null,
       divisions: {
         A: {
           year: "SY",
