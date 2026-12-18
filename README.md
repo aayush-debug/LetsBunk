@@ -12,15 +12,15 @@ No framework, no build step, no backend, and no accounts. Everything runs direct
 - **Immediate headroom and verdicts:** Available bunks left = `min(max(0, floor((4 * attended - 3 * held) / 3)), semesterBunks)`. An upcoming lecture is judged **Not safe to bunk** if overall attendance is below 75%, the subject is below 75%, or `bunksLeft < h`; **Can bunk N** (showing the attendance drop and bunks left afterward) if `bunksLeft - h < 2`; or **Above 75%, about N bunks left** (with the same drop summary) otherwise. If no lectures have been held yet (`held = 0`), LetsBunk shows **No data yet** and no verdict.
 - **Mass bunks:** A mass-bunked lecture is removed from that subject's semester total and held count because no attendance is recorded.
 - **Unmarked past lectures:** Any lecture that has finished and isn't marked yet counts as missed until you mark it.
-- **Placement Activity & Saturdays:** `Placement Activity` (Sat 10–11 AM) counts as 1 lecture on every lecture-day Saturday (8 lectures in Computers from 7 Dec; 7 lectures in IT from 14 Dec). 1st and 3rd Saturdays follow `sat13`, 2nd and 4th follow `sat24`, and a 5th Saturday has no counted lectures. Saturday afternoon Student Chapter Activity stays blank and is not counted.
+- **Placement Activity & Saturdays:** `Placement Activity` (Sat 10–11 AM) counts as 1 lecture on every lecture-day Saturday (10 lectures from 7 Dec to 31 Mar). 1st and 3rd Saturdays follow `sat13`, 2nd and 4th follow `sat24`, and a 5th Saturday has no counted lectures. Saturday afternoon Student Chapter Activity stays blank and is not counted.
 - **6:00 AM day rollover:** The new day starts at 6:00 AM, not midnight. Before 6:00 AM, yesterday is still treated as today with all of its lectures finished; after 6:00 AM, today's lectures become markable only once each lecture ends.
 
 ## Editing Timetable Data & Term Calendar
 
 All schedule and calendar constants live in [js/data.js](js/data.js):
 
-- **Term dates:** `START` (`"2026-12-07"`) and `LAST` (`"2027-04-02"`). Individual branches or divisions can set their own `start` date (for example, `IT` uses `"2026-12-14"`).
-- **Non-lecture days (`OFF_R`):** Array of `[startDate, endDate, reason]` ranges for holidays, breaks, IA exams, and college events. Shared across all branches and divisions.
+- **Term dates:** `START` (`"2026-12-07"`) and `LAST` (`"2027-03-31"`). Individual branches or divisions can set their own `start` / `end` dates.
+- **Non-lecture days (`OFF_R`):** Array of `[startDate, endDate, reason]` ranges for holidays, breaks, IA exams, submissions, viva/practicals, and end-sem exams. Shared across branches and divisions.
 - **Structured schedule (`BRANCHES`):** Organized as `BRANCHES > branch > divisions > division`:
   - `year`: currently `"SY"` (`YEARS` list in `js/data.js`).
   - `label` / `shortLabel`: display names (e.g. `"Computers"` / `"Comp"`, `"IT"` / `"IT"`).

@@ -6,11 +6,13 @@ const path = require("path");
 const DATA = require("../js/data.js");
 const LOGIC = require("../js/logic.js");
 
-const { START, LAST, YEARS, BRANCHES, DIVS, SCHEDULE_OVERRIDES } = DATA;
+const { START, LAST, YEARS, CALENDARS, ACADEMIC_YEARS, TIMETABLES, BRANCHES, DIVS, SCHEDULE_OVERRIDES } = DATA;
 const {
   addDays,
   saturdayOccurrence,
   nowInfo,
+  getYearList,
+  getYearCalendar,
   getBranchList,
   getDivisionsForBranch,
   getBatchesForDivision,
@@ -48,29 +50,33 @@ function test(name, fn) {
   console.log(`PASS: ${name}`);
 }
 
-test("calendar constants match 2026-12-07 to 2027-04-02 for divisions A, B, C", () => {
+test("calendar constants match 2026-12-07 to 2027-03-31 for divisions A, B, C", () => {
   assert.equal(START, "2026-12-07");
-  assert.equal(LAST, "2027-04-02");
+  assert.equal(LAST, "2027-03-31");
   assert.deepEqual(Object.keys(DIVS), ["A", "B", "C"]);
   assert.deepEqual(DIVS.A.batches, ["A1", "A2", "A3"]);
   assert.deepEqual(DIVS.B.batches, ["B1", "B2", "B3"]);
   assert.deepEqual(DIVS.C.batches, ["C1", "C2", "C3"]);
 });
 
-test("every division and batch has exactly 77 teaching days", () => {
+test("every division and batch has exactly 76 teaching days", () => {
   for (const [div, info] of Object.entries(DIVS)) {
     for (const batch of info.batches) {
       const days = pastDays(div, batch, LAST, true);
-      assert.equal(days.length, 77, `${div}/${batch} expected 77 teaching days, got ${days.length}`);
+      assert.equal(days.length, 76, `${div}/${batch} expected 76 teaching days, got ${days.length}`);
       assert.equal(days[0], "2026-12-07", `${div}/${batch} should start on 2026-12-07`);
-      assert.equal(days[days.length - 1], "2027-04-02", `${div}/${batch} should end on 2027-04-02`);
-      // Outside range, Sundays, and holidays return no blocks.
+      assert.equal(days[days.length - 1], "2027-03-31", `${div}/${batch} should end on 2027-03-31`);
+      // Outside range, Sundays, IA days, and holidays return no blocks.
       assert.deepEqual(blocksOn(div, batch, "2026-12-06"), []);
-      assert.deepEqual(blocksOn(div, batch, "2027-04-03"), []);
+      assert.deepEqual(blocksOn(div, batch, "2027-04-01"), []); // IA-II
+      assert.deepEqual(blocksOn(div, batch, "2027-04-03"), []); // IA-II
       assert.deepEqual(blocksOn(div, batch, "2026-12-13"), []); // Sunday
       assert.deepEqual(blocksOn(div, batch, "2026-12-25"), []); // Christmas
+      assert.deepEqual(blocksOn(div, batch, "2027-01-18"), []); // IA-I
       assert.deepEqual(blocksOn(div, batch, "2027-01-26"), []); // Republic Day
       assert.deepEqual(blocksOn(div, batch, "2027-02-04"), []); // Alegria
+      assert.deepEqual(blocksOn(div, batch, "2027-04-07"), []); // Gudi Padwa
+      assert.deepEqual(blocksOn(div, batch, "2027-04-14"), []); // Ambedkar Jayanti
     }
   }
 });
@@ -127,7 +133,7 @@ test("every batch has exactly one OS Lab, DAA Lab, WP Lab and AM-IV Tuts block p
   }
 });
 
-test("Saturday 1/3 vs 2/4 pattern and Placement Activity total is 8 for every division and batch", () => {
+test("Saturday 1/3 vs 2/4 pattern and Placement Activity total is 10 for every division and batch", () => {
   const expectedDates = [
     "2026-12-12",
     "2026-12-19",
@@ -136,7 +142,9 @@ test("Saturday 1/3 vs 2/4 pattern and Placement Activity total is 8 for every di
     "2027-02-13",
     "2027-02-20",
     "2027-02-27",
-    "2027-03-13"
+    "2027-03-13",
+    "2027-03-20",
+    "2027-03-27"
   ];
 
   // 2026-12-12 is 2nd Saturday (SAT24); 2026-12-19 is 3rd Saturday (SAT13); 2027-01-02 is 1st Saturday (SAT13)
@@ -155,7 +163,7 @@ test("Saturday 1/3 vs 2/4 pattern and Placement Activity total is 8 for every di
       }
       assert.deepEqual(dates, expectedDates, `${div}/${batch} Placement Activity dates mismatch`);
       const s = stats(div, batch, {}, "2026-12-06", 0);
-      assert.equal(s["Placement Activity"].total, 8, `${div}/${batch} Placement Activity total should be 8`);
+      assert.equal(s["Placement Activity"].total, 10, `${div}/${batch} Placement Activity total should be 10`);
       assert.equal(s["Placement Activity"].max, 2, `${div}/${batch} Placement Activity max misses should be 2`);
     }
   }
@@ -849,12 +857,17 @@ test("fillUnmarkedPast obeys 6 AM rule, never overwrites existing marks, and rep
 });
 
 test("BRANCHES structured timetable data and saturdayOccurrence helper", () => {
-  assert.deepEqual(YEARS, ["SY"]);
+  assert.deepEqual(YEARS, ["SY", "TY"]);
+  assert.deepEqual(getYearList(), ["SY", "TY"]);
   assert.deepEqual(getBranchList(), ["Computers", "IT"]);
+  assert.deepEqual(getBranchList("SY"), ["Computers", "IT"]);
+  assert.deepEqual(getBranchList("TY"), ["Computers"]);
   assert.deepEqual(getDivisionsForBranch("Computers"), ["A", "B", "C"]);
+  assert.deepEqual(getDivisionsForBranch("SY", "Computers"), ["A", "B", "C"]);
   assert.deepEqual(getDivisionsForBranch("IT"), ["A", "B"]);
+  assert.deepEqual(getDivisionsForBranch("TY", "Computers"), []);
   assert.deepEqual(getBatchesForDivision("IT", "A"), ["A1", "A2", "A3"]);
-  assert.deepEqual(getBatchesForDivision("IT", "B"), ["B1", "B2", "B3"]);
+  assert.deepEqual(getBatchesForDivision("SY", "IT", "B"), ["B1", "B2", "B3"]);
 
   // Every slot carries structured { start, end, sub, fac, room, type, batches }.
   for (const br of getBranchList()) {
@@ -1021,6 +1034,18 @@ test("pre-branch Computers saved data migrates safely and IT marks stay isolated
   assert.equal(itStatsA1["AM-IV TUT"].att, 2);
   assert.equal(itStatsA1["AM-IV TUT"].held, 4);
 
+  // Verify updated April/May calendar holidays & exam periods and IT open-ended behavior on non-holiday weekdays.
+  assert.deepEqual(dayColor("IT", "A", "A1", "2027-01-18", {}), { color: "off", symbol: "", reason: "IA-I" });
+  assert.deepEqual(dayColor("IT", "A", "A1", "2027-04-01", {}), { color: "off", symbol: "", reason: "IA-II" });
+  assert.deepEqual(dayColor("IT", "A", "A1", "2027-04-05", {}), { color: "off", symbol: "", reason: "Submissions" });
+  assert.deepEqual(dayColor("IT", "A", "A1", "2027-04-07", {}), { color: "off", symbol: "", reason: "Gudi Padwa" });
+  assert.deepEqual(dayColor("IT", "A", "A1", "2027-04-10", {}), { color: "off", symbol: "", reason: "Viva / Practicals" });
+  assert.deepEqual(dayColor("IT", "A", "A1", "2027-04-14", {}), { color: "off", symbol: "", reason: "Ambedkar Jayanti" });
+  assert.deepEqual(dayColor("IT", "A", "A1", "2027-04-15", {}), { color: "off", symbol: "", reason: "Ram Navami" });
+  assert.deepEqual(dayColor("IT", "A", "A1", "2027-04-20", {}), { color: "off", symbol: "", reason: "End Sem Exam" });
+  assert.deepEqual(dayColor("IT", "A", "A1", "2027-05-01", {}), { color: "off", symbol: "", reason: "Maharashtra Day" });
+  assert.deepEqual(dayColor("IT", "A", "A1", "2027-05-17", {}), { color: "off", symbol: "", reason: "Bakri Eid (tentative)" });
+
   // Brush & fillUnmarkedPast work cleanly on IT marks without affecting Computers marks.
   const brushed = applyBrush("IT", "B", "B2", "2026-12-19", "P", combinedMarks, "2026-12-20", 9);
   assert.equal(brushed.changed, true);
@@ -1029,6 +1054,55 @@ test("pre-branch Computers saved data migrates safely and IT marks stay isolated
   assert.equal(brushed.marks["IT|B|B2|2026-12-19|11"], "P");
   assert.equal(brushed.marks["IT|B|B2|2026-12-19|12"], "P");
   assert.equal(combinedMarks["A|A1|2026-12-14|11"], "P");
+});
+
+test("year-specific calendars, Year > Branch > Division > Batch > Weekday tree, and SY migration", () => {
+  // Independent year calendars under CALENDARS, with SY dates preserved intact.
+  assert.notEqual(CALENDARS.SY, CALENDARS.TY);
+  assert.notEqual(CALENDARS.SY.offRanges, CALENDARS.TY.offRanges);
+  assert.equal(CALENDARS.SY.start, START);
+  assert.equal(CALENDARS.SY.last, LAST);
+  assert.deepEqual(getYearCalendar("SY").months, ["2026-12", "2027-01", "2027-02", "2027-03", "2027-04"]);
+  assert.ok(ACADEMIC_YEARS.TY.calendar === CALENDARS.TY);
+
+  // TIMETABLES structured as Year > Branch > Division > Batch > Weekday.
+  assert.equal(TIMETABLES.SY.Computers.B.B2.weekdays[1][0].sub, "WP Lab");
+  assert.equal(TIMETABLES.SY.IT.A.A1.weekdays[1][0].sub, "AM-IV TUT");
+  assert.deepEqual(Object.keys(TIMETABLES.TY), ["Computers"]);
+
+  // SY circular overrides do not apply to TY.
+  assert.equal(overrideFor("SY", "Computers", "B", "2026-12-10") !== null, true);
+  assert.equal(overrideFor("TY", "Computers", "B", "2026-12-10"), null);
+
+  // Existing pre-Year SY IT & SY Computers saved data migrate safely to year = "SY" without losing marks.
+  const preYearIT = parseState(JSON.stringify({
+    v: 2,
+    branch: "IT",
+    division: "B",
+    batch: "B2",
+    marks: { "IT|B|B2|2026-12-14|11": "P", "IT|B|B2|2026-12-14|12": "A" },
+    welcomeDismissed: true,
+    calMonth: "2026-12",
+    savedAt: 9000,
+    "overrides-v2": true,
+    overrideNotice: false
+  }));
+  assert.equal(preYearIT.ok, true);
+  assert.equal(preYearIT.state.year, "SY");
+  assert.equal(preYearIT.state.branch, "IT");
+  assert.deepEqual(preYearIT.state.marks, {
+    "IT|B|B2|2026-12-14|11": "P",
+    "IT|B|B2|2026-12-14|12": "A"
+  });
+
+  // Invalid year/branch combination (e.g. TY + IT) is rejected cleanly.
+  assert.equal(parseState(JSON.stringify({ v: 2, year: "TY", branch: "IT" })).ok, false);
+  assert.equal(parseState(JSON.stringify({ v: 2, year: "BE", branch: "Computers" })).ok, false);
+
+  // markKey supports non-SY 6-part keys isolated from SY.
+  assert.equal(markKey("TY", "Computers", "A", "A1", "2026-12-14", 10), "TY|Computers|A|A1|2026-12-14|10");
+  assert.equal(markKey("SY", "Computers", "A", "A1", "2026-12-14", 10), "A|A1|2026-12-14|10");
+  assert.equal(markKey("SY", "IT", "A", "A1", "2026-12-14", 10), "IT|A|A1|2026-12-14|10");
 });
 
 console.log(`All ${passed} tests passed.`);

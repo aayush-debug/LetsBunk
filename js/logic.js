@@ -5,7 +5,21 @@
     ? require("./data.js")
     : root.LetsBunkData;
 
-  const { START, LAST, OFF_R, BRANCHES, DIVS, SCHEDULE_OVERRIDES, YEARS, DEFAULT_BRANCH } = DATA;
+  const {
+    START,
+    LAST,
+    OFF_R,
+    CALENDARS,
+    ACADEMIC_YEARS,
+    TIMETABLES,
+    BRANCHES,
+    DIVS,
+    SCHEDULE_OVERRIDES,
+    YEARS,
+    DEFAULT_YEAR,
+    DEFAULT_BRANCH
+  } = DATA;
+  const DEF_YEAR = DEFAULT_YEAR || "SY";
   const VALID_MONTHS = ["2026-12", "2027-01", "2027-02", "2027-03", "2027-04"];
   const OVERRIDE_CLEAR_PAIRS = new Set(["Computers|B|2026-12-10", "Computers|A|2026-12-11", "Computers|C|2026-12-11"]);
 
@@ -37,60 +51,136 @@
     };
   }
 
-  const OFF = {};
-  for (const [a, b, name] of OFF_R) {
-    for (let d = a; d <= b; d = addDays(d, 1)) {
-      OFF[d] = name;
+  function buildOffMap(ranges) {
+    const map = {};
+    for (const [a, b, name] of ranges || []) {
+      for (let d = a; d <= b; d = addDays(d, 1)) {
+        map[d] = name;
+      }
     }
+    return map;
   }
 
-  function isBranchName(x) {
-    return !!(x && typeof x === "string" && Object.prototype.hasOwnProperty.call(BRANCHES, x));
+  const OFF_BY_YEAR = {};
+  for (const [yr, cal] of Object.entries(CALENDARS || {})) {
+    OFF_BY_YEAR[yr] = buildOffMap(cal.offRanges);
+  }
+  const OFF = OFF_BY_YEAR[DEF_YEAR] || buildOffMap(OFF_R);
+
+  function isYearName(x) {
+    return !!(x && typeof x === "string" && ACADEMIC_YEARS && Object.prototype.hasOwnProperty.call(ACADEMIC_YEARS, x));
   }
 
-  function getBranchList() {
-    return Object.keys(BRANCHES);
+  function getYearList() {
+    return ACADEMIC_YEARS ? Object.keys(ACADEMIC_YEARS) : (YEARS || [DEF_YEAR]);
   }
 
-  function getDivisionsForBranch(branch) {
-    const b = BRANCHES[branch];
-    return b ? Object.keys(b.divisions) : [];
+  function getYearCalendar(year) {
+    if (CALENDARS && year && CALENDARS[year]) return CALENDARS[year];
+    if (CALENDARS && CALENDARS[DEF_YEAR]) return CALENDARS[DEF_YEAR];
+    return { start: START, last: LAST, months: VALID_MONTHS, offRanges: OFF_R };
   }
 
-  function getBatchesForDivision(branch, division) {
-    const b = BRANCHES[branch];
-    const div = b && b.divisions[division];
+  function getBranchesObj(year) {
+    const yr = year || DEF_YEAR;
+    if (ACADEMIC_YEARS && ACADEMIC_YEARS[yr]) return ACADEMIC_YEARS[yr].branches || {};
+    return yr === DEF_YEAR ? BRANCHES : {};
+  }
+
+  function isBranchName(yearOrBranch, maybeBranch) {
+    const yr = arguments.length >= 2 && isYearName(yearOrBranch) ? yearOrBranch : DEF_YEAR;
+    const br = arguments.length >= 2 && isYearName(yearOrBranch) ? maybeBranch : yearOrBranch;
+    const branches = getBranchesObj(yr);
+    return !!(br && typeof br === "string" && Object.prototype.hasOwnProperty.call(branches, br));
+  }
+
+  function getBranchList(year) {
+    return Object.keys(getBranchesObj(year || DEF_YEAR));
+  }
+
+  function getDivisionsForBranch(yearOrBranch, maybeBranch) {
+    const hasYear = isYearName(yearOrBranch);
+    const yr = hasYear ? yearOrBranch : DEF_YEAR;
+    const br = hasYear ? maybeBranch : yearOrBranch;
+    const b = getBranchesObj(yr)[br];
+    return b ? Object.keys(b.divisions || {}) : [];
+  }
+
+  function getBatchesForDivision(a, b, c) {
+    const hasYear = isYearName(a);
+    const yr = hasYear ? a : DEF_YEAR;
+    const br = hasYear ? b : a;
+    const divKey = hasYear ? c : b;
+    const branchCfg = getBranchesObj(yr)[br];
+    const div = branchCfg && branchCfg.divisions && branchCfg.divisions[divKey];
     return div ? (div.batches || []) : [];
   }
 
-  function branchStartDate(branch, division) {
-    const b = BRANCHES[branch];
-    if (!b) return START;
-    const div = division && b.divisions[division];
-    return (div && div.start) || b.start || START;
+  function branchStartDate(a, b, c) {
+    const hasYear = isYearName(a);
+    const yr = hasYear ? a : DEF_YEAR;
+    const br = hasYear ? b : a;
+    const division = hasYear ? c : b;
+    const cal = getYearCalendar(yr);
+    const brCfg = getBranchesObj(yr)[br];
+    if (!brCfg) return cal.start;
+    const div = division && brCfg.divisions && brCfg.divisions[division];
+    return (div && div.start) || brCfg.start || cal.start;
   }
 
-  function branchEndDate(branch, division) {
-    const b = BRANCHES[branch];
-    if (!b) return LAST;
-    const div = division && b.divisions[division];
+  function branchEndDate(a, b, c) {
+    const hasYear = isYearName(a);
+    const yr = hasYear ? a : DEF_YEAR;
+    const br = hasYear ? b : a;
+    const division = hasYear ? c : b;
+    const cal = getYearCalendar(yr);
+    const brCfg = getBranchesObj(yr)[br];
+    if (!brCfg) return cal.last;
+    const div = division && brCfg.divisions && brCfg.divisions[division];
     if (div && Object.prototype.hasOwnProperty.call(div, "end")) return div.end;
-    if (Object.prototype.hasOwnProperty.call(b, "end")) return b.end;
-    return LAST;
+    if (Object.prototype.hasOwnProperty.call(brCfg, "end")) return brCfg.end;
+    return cal.last;
   }
 
-  // Computers uses legacy 4-part "div|batch|date|hour" so pre-update marks and tests stay 100% intact.
-  // Other branches (e.g. IT) use 5-part "branch|div|batch|date|hour" so division/batch codes never collide.
-  function markKey(branch, division, batch, date, hour) {
-    if (!branch || branch === DEFAULT_BRANCH) {
+  // SY Computers keeps legacy 4-part "div|batch|date|hour" keys; SY other branches use 5-part "branch|div|batch|date|hour";
+  // non-SY years (e.g. TY) use 6-part "year|branch|div|batch|date|hour" so marks never collide across years.
+  function markKey(...args) {
+    let year;
+    let branch;
+    let division;
+    let batch;
+    let date;
+    let hour;
+    if (args.length >= 6) {
+      [year, branch, division, batch, date, hour] = args;
+    } else {
+      year = DEF_YEAR;
+      [branch, division, batch, date, hour] = args;
+    }
+    const yr = year || DEF_YEAR;
+    const br = branch || DEFAULT_BRANCH;
+    if (yr !== DEF_YEAR) {
+      return yr + "|" + br + "|" + division + "|" + (batch || "-") + "|" + date + "|" + hour;
+    }
+    if (br === DEFAULT_BRANCH) {
       return division + "|" + (batch || "-") + "|" + date + "|" + hour;
     }
-    return branch + "|" + division + "|" + (batch || "-") + "|" + date + "|" + hour;
+    return br + "|" + division + "|" + (batch || "-") + "|" + date + "|" + hour;
   }
 
   function resolveCtx(args) {
-    if (isBranchName(args[0])) {
+    if (isYearName(args[0])) {
       return {
+        year: args[0],
+        branch: args[1],
+        division: args[2],
+        batch: args[3],
+        rest: args.slice(4)
+      };
+    }
+    if (isBranchName(DEF_YEAR, args[0])) {
+      return {
+        year: DEF_YEAR,
         branch: args[0],
         division: args[1],
         batch: args[2],
@@ -98,6 +188,7 @@
       };
     }
     return {
+      year: DEF_YEAR,
       branch: DEFAULT_BRANCH,
       division: args[0],
       batch: args[1],
@@ -131,43 +222,54 @@
   }
 
   function overrideFor(...args) {
+    let year;
     let branch;
     let div;
     let date;
-    if (isBranchName(args[0])) {
+    if (isYearName(args[0])) {
+      [year, branch, div, date] = args;
+    } else if (isBranchName(DEF_YEAR, args[0])) {
+      year = DEF_YEAR;
       [branch, div, date] = args;
     } else {
+      year = DEF_YEAR;
       branch = DEFAULT_BRANCH;
       [div, date] = args;
     }
-    const effStart = branchStartDate(branch, div);
-    const effEnd = branchEndDate(branch, div);
-    if (date < effStart || (effEnd && date > effEnd) || OFF[date]) return null;
+    const offMap = OFF_BY_YEAR[year] || OFF;
+    const effStart = branchStartDate(year, branch, div);
+    const effEnd = branchEndDate(year, branch, div);
+    if (date < effStart || (effEnd && date > effEnd) || offMap[date]) return null;
     const d = D(date);
     const wd = d.getUTCDay();
     if (wd === 0) return null;
     if (wd === 6 && saturdayOccurrence(date) > 4) return null;
     const byDate = SCHEDULE_OVERRIDES && SCHEDULE_OVERRIDES[date];
     if (!byDate) return null;
-    if (byDate[branch] && byDate[branch][div]) return byDate[branch][div];
-    if (branch === DEFAULT_BRANCH && Array.isArray(byDate[div])) return byDate[div];
+    if (byDate[year] && byDate[year][branch] && byDate[year][branch][div]) return byDate[year][branch][div];
+    if (year === DEF_YEAR) {
+      if (byDate[branch] && byDate[branch][div]) return byDate[branch][div];
+      if (branch === DEFAULT_BRANCH && Array.isArray(byDate[div])) return byDate[div];
+    }
     return null;
   }
 
   function getLecturesForDate(...args) {
     const ctx = resolveCtx(args);
     const [date, opts] = ctx.rest;
+    const year = (opts && opts.year) || ctx.year;
     const branch = (opts && opts.branch) || ctx.branch;
     const division = ctx.division;
     const batch = ctx.batch;
 
-    const branchCfg = BRANCHES[branch];
-    const divData = branchCfg && branchCfg.divisions[division];
+    const branchCfg = getBranchesObj(year)[branch];
+    const divData = branchCfg && branchCfg.divisions && branchCfg.divisions[division];
     if (!divData) return [];
 
-    const effStart = divData.start || branchCfg.start || START;
-    const effEnd = branchEndDate(branch, division);
-    if (date < effStart || (effEnd && date > effEnd) || OFF[date]) return [];
+    const offMap = OFF_BY_YEAR[year] || OFF;
+    const effStart = branchStartDate(year, branch, division);
+    const effEnd = branchEndDate(year, branch, division);
+    if (date < effStart || (effEnd && date > effEnd) || offMap[date]) return [];
 
     const batches = divData.batches || [];
     if (batches.length > 0 && !batches.includes(batch)) return [];
@@ -179,10 +281,16 @@
     if (wd === 6 && satNum > 4) return [];
 
     const useOverrides = !opts || opts.useOverrides !== false;
-    const ov = useOverrides ? overrideFor(branch, division, date) : null;
+    const ov = useOverrides ? overrideFor(year, branch, division, date) : null;
+    const batchKey = batches.length > 0 ? batch : "-";
+    const batchSched = TIMETABLES && TIMETABLES[year] && TIMETABLES[year][branch] && TIMETABLES[year][branch][division] && TIMETABLES[year][branch][division][batchKey];
     let rawSlots;
     if (ov) {
       rawSlots = ov.map(normalizeOverrideSlot);
+    } else if (batchSched) {
+      rawSlots = wd === 6
+        ? (satNum % 2 ? (batchSched.sat13 || []) : (batchSched.sat24 || []))
+        : ((batchSched.weekdays && batchSched.weekdays[wd]) || []);
     } else if (wd === 6) {
       rawSlots = satNum % 2 ? (divData.sat13 || []) : (divData.sat24 || []);
     } else {
@@ -206,7 +314,7 @@
         room: slot.room || null,
         type: slot.type || "lecture",
         override: !!ov,
-        ids: Array.from({ length: h }, (_, i) => markKey(branch, division, batch, date, slot.start + i))
+        ids: Array.from({ length: h }, (_, i) => markKey(year, branch, division, batch, date, slot.start + i))
       };
     });
   }
@@ -252,6 +360,7 @@
   function stats(...args) {
     const ctx = resolveCtx(args);
     let [marks, today, nowH, opts] = ctx.rest;
+    const year = (opts && opts.year) || ctx.year;
     const branch = (opts && opts.branch) || ctx.branch;
     const div = ctx.division;
     const batch = ctx.batch;
@@ -261,11 +370,12 @@
       if (today === undefined) today = info.today;
       if (nowH === undefined) nowH = info.nowH;
     }
-    const effStart = branchStartDate(branch, div);
+    const cal = getYearCalendar(year);
+    const effStart = branchStartDate(year, branch, div);
     const mMap = marks || {};
     const S = {};
-    for (let d = effStart; d <= LAST; d = addDays(d, 1)) {
-      for (const b of getLecturesForDate(branch, div, batch, d, opts)) {
+    for (let d = effStart; d <= cal.last; d = addDays(d, 1)) {
+      for (const b of getLecturesForDate(year, branch, div, batch, d, opts)) {
         const s = (S[b.sub] ??= { sub: b.sub, total: 0, att: 0, miss: 0, unm: 0, mass: 0, held: 0 });
         const m = mk(mMap, b);
         if (m === "M") {
@@ -353,11 +463,11 @@
     const ctx = resolveCtx(args);
     let [today, asc] = ctx.rest;
     if (today === undefined) today = nowInfo().today;
-    const effStart = branchStartDate(ctx.branch, ctx.division);
-    const effEnd = branchEndDate(ctx.branch, ctx.division);
+    const effStart = branchStartDate(ctx.year, ctx.branch, ctx.division);
+    const effEnd = branchEndDate(ctx.year, ctx.branch, ctx.division);
     const a = [];
     for (let d = effStart; d <= today && (!effEnd || d <= effEnd); d = addDays(d, 1)) {
-      if (getLecturesForDate(ctx.branch, ctx.division, ctx.batch, d).length) a.push(d);
+      if (getLecturesForDate(ctx.year, ctx.branch, ctx.division, ctx.batch, d).length) a.push(d);
     }
     return asc ? a : a.reverse();
   }
@@ -365,15 +475,17 @@
   function dayColor(...args) {
     const ctx = resolveCtx(args);
     const [date, marks] = ctx.rest;
-    const blocks = getLecturesForDate(ctx.branch, ctx.division, ctx.batch, date);
+    const blocks = getLecturesForDate(ctx.year, ctx.branch, ctx.division, ctx.batch, date);
     if (!blocks.length) {
-      const effStart = branchStartDate(ctx.branch, ctx.division);
-      const effEnd = branchEndDate(ctx.branch, ctx.division);
+      const cal = getYearCalendar(ctx.year);
+      const offMap = OFF_BY_YEAR[ctx.year] || OFF;
+      const effStart = branchStartDate(ctx.year, ctx.branch, ctx.division);
+      const effEnd = branchEndDate(ctx.year, ctx.branch, ctx.division);
       const satNum = saturdayOccurrence(date);
       let reason;
-      if (OFF[date]) {
-        reason = OFF[date];
-      } else if (date < START || (effEnd && date > effEnd)) {
+      if (offMap[date]) {
+        reason = offMap[date];
+      } else if (date < cal.start || (effEnd && date > effEnd)) {
         reason = "Outside term";
       } else if (D(date).getUTCDay() === 0) {
         reason = "Sunday";
@@ -422,7 +534,7 @@
   function emptyState() {
     return {
       v: 2,
-      year: YEARS[0] || "SY",
+      year: null,
       branch: null,
       division: null,
       batch: null,
@@ -438,17 +550,25 @@
   function migrateMarks(marks) {
     const out = {};
     if (!marks || typeof marks !== "object" || Array.isArray(marks)) return out;
-    // Copy valid 5-part keys ("Branch|Div|Batch|Date|Hour") and 4-part Computers keys ("Div|Batch|Date|Hour") first.
+    // Copy valid 6-part ("Year|Branch|Div|Batch|Date|Hour"), 5-part ("Branch|Div|Batch|Date|Hour"), and 4-part SY Computers keys first.
     for (const [k, v] of Object.entries(marks)) {
       if (v !== "P" && v !== "A" && v !== "M") continue;
       const parts = k.split("|");
-      if (parts.length === 5) {
-        const [br, div, batch, date, hour] = parts;
-        const bCfg = BRANCHES[br];
-        const dCfg = bCfg && bCfg.divisions[div];
+      if (parts.length === 6) {
+        const [yr, br, div, batch, date, hour] = parts;
+        const bCfg = isYearName(yr) ? getBranchesObj(yr)[br] : null;
+        const dCfg = bCfg && bCfg.divisions && bCfg.divisions[div];
         const bValid = dCfg && ((dCfg.batches || []).length === 0 ? batch === "-" : dCfg.batches.includes(batch));
         if (bValid && /^\d{4}-\d{2}-\d{2}$/.test(date) && /^\d+$/.test(hour)) {
-          out[markKey(br, div, batch === "-" ? null : batch, date, hour)] = v;
+          out[markKey(yr, br, div, batch === "-" ? null : batch, date, hour)] = v;
+        }
+      } else if (parts.length === 5) {
+        const [br, div, batch, date, hour] = parts;
+        const bCfg = getBranchesObj(DEF_YEAR)[br];
+        const dCfg = bCfg && bCfg.divisions && bCfg.divisions[div];
+        const bValid = dCfg && ((dCfg.batches || []).length === 0 ? batch === "-" : dCfg.batches.includes(batch));
+        if (bValid && /^\d{4}-\d{2}-\d{2}$/.test(date) && /^\d+$/.test(hour)) {
+          out[markKey(DEF_YEAR, br, div, batch === "-" ? null : batch, date, hour)] = v;
         }
       } else if (parts.length === 4) {
         const [div, batch, date, hour] = parts;
@@ -477,21 +597,29 @@
     const st = emptyState();
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return st;
 
-    if (typeof raw.year === "string" && YEARS.includes(raw.year)) st.year = raw.year;
-
+    const rawYear = typeof raw.year === "string" ? raw.year : null;
     const rawBranch = typeof raw.branch === "string" ? raw.branch : null;
     const rawDiv = typeof raw.division === "string" ? raw.division : (typeof raw.div === "string" ? raw.div : null);
     const rawBatch = typeof raw.batch === "string" ? raw.batch : null;
+    const hasMarks = !!(raw.marks && typeof raw.marks === "object" && Object.keys(raw.marks).length > 0);
 
-    if (rawBranch && BRANCHES[rawBranch]) {
+    if (rawYear && isYearName(rawYear)) {
+      st.year = rawYear;
+    } else if (rawBranch || rawDiv || rawBatch || hasMarks) {
+      // Pre-Year saved data belongs to SY so existing users never lose marks.
+      st.year = DEF_YEAR;
+    }
+
+    const activeBranches = st.year ? getBranchesObj(st.year) : getBranchesObj(DEF_YEAR);
+    if (rawBranch && activeBranches[rawBranch]) {
       st.branch = rawBranch;
-    } else if (rawDiv || rawBatch || (raw.marks && typeof raw.marks === "object" && Object.keys(raw.marks).length > 0)) {
-      // Pre-branch-update data belongs to Computers.
+    } else if ((rawDiv || rawBatch || hasMarks) && (!st.year || st.year === DEF_YEAR)) {
+      // Pre-branch-update data belongs to SY Computers.
       st.branch = DEFAULT_BRANCH;
     }
 
-    const activeBranchCfg = st.branch ? BRANCHES[st.branch] : null;
-    if (activeBranchCfg && rawDiv && activeBranchCfg.divisions[rawDiv]) {
+    const activeBranchCfg = st.branch ? activeBranches[st.branch] : null;
+    if (activeBranchCfg && rawDiv && activeBranchCfg.divisions && activeBranchCfg.divisions[rawDiv]) {
       st.division = rawDiv;
     }
     if (rawBatch) st.batch = rawBatch;
@@ -501,7 +629,8 @@
     if (typeof raw.overrideNotice === "boolean") st.overrideNotice = raw.overrideNotice;
 
     const rawMonth = typeof raw.calMonth === "string" ? raw.calMonth : (typeof raw.month === "string" ? raw.month : null);
-    if (rawMonth && VALID_MONTHS.includes(rawMonth)) st.calMonth = rawMonth;
+    const yearMonths = getYearCalendar(st.year || DEF_YEAR).months || VALID_MONTHS;
+    if (rawMonth && yearMonths.includes(rawMonth)) st.calMonth = rawMonth;
 
     if (typeof raw.savedAt === "number" && Number.isFinite(raw.savedAt) && raw.savedAt >= 0) {
       st.savedAt = raw.savedAt;
@@ -512,10 +641,11 @@
 
     st.marks = migrateMarks(raw.marks);
 
-    // Infer division for v1 state where only batch (e.g. "B1") was saved under Computers.
-    if ((!st.division) && st.batch && (!st.branch || st.branch === DEFAULT_BRANCH)) {
+    // Infer division for v1 state where only batch (e.g. "B1") was saved under SY Computers.
+    if ((!st.division) && st.batch && (!st.year || st.year === DEF_YEAR) && (!st.branch || st.branch === DEFAULT_BRANCH)) {
       const guess = st.batch[0];
       if (DIVS[guess] && DIVS[guess].batches.includes(st.batch)) {
+        st.year = DEF_YEAR;
         st.branch = DEFAULT_BRANCH;
         st.division = guess;
       } else {
@@ -568,19 +698,24 @@
     if (!isPlainObject(raw)) {
       return { ok: false, error: "invalid_shape", raw: rawText };
     }
-    const looksLikeState = raw.v === 2 || "branch" in raw || "division" in raw || "div" in raw || "batch" in raw || "marks" in raw;
+    const looksLikeState = raw.v === 2 || "year" in raw || "branch" in raw || "division" in raw || "div" in raw || "batch" in raw || "marks" in raw;
     if (!looksLikeState) {
       return { ok: false, error: "unrecognized_format", raw: rawText };
     }
     if ("marks" in raw && raw.marks != null && !isPlainObject(raw.marks)) {
       return { ok: false, error: "invalid_marks", raw: rawText };
     }
-    if (raw.branch != null && (typeof raw.branch !== "string" || !BRANCHES[raw.branch])) {
+    if (raw.year != null && (typeof raw.year !== "string" || !isYearName(raw.year))) {
+      return { ok: false, error: "invalid_year", raw: rawText };
+    }
+    const checkYear = raw.year || DEF_YEAR;
+    const yearBranches = getBranchesObj(checkYear);
+    if (raw.branch != null && (typeof raw.branch !== "string" || !yearBranches[raw.branch])) {
       return { ok: false, error: "invalid_branch", raw: rawText };
     }
     const checkBranch = raw.branch || DEFAULT_BRANCH;
     const rawDiv = raw.division !== undefined ? raw.division : raw.div;
-    if (rawDiv != null && (typeof rawDiv !== "string" || !BRANCHES[checkBranch].divisions[rawDiv])) {
+    if (rawDiv != null && (typeof rawDiv !== "string" || !yearBranches[checkBranch] || !yearBranches[checkBranch].divisions[rawDiv])) {
       return { ok: false, error: "invalid_division", raw: rawText };
     }
     const clean = migrateState(raw);
@@ -619,22 +754,25 @@
 
   function markDivAndDate(key) {
     const parts = String(key).split("|");
+    if (parts.length === 6) {
+      return { year: parts[0], branch: parts[1], div: parts[2], date: parts[4] };
+    }
     if (parts.length === 5) {
-      return { branch: parts[0], div: parts[1], date: parts[3] };
+      return { year: DEF_YEAR, branch: parts[0], div: parts[1], date: parts[3] };
     }
     if (parts.length === 4) {
-      return { branch: DEFAULT_BRANCH, div: parts[0], date: parts[2] };
+      return { year: DEF_YEAR, branch: DEFAULT_BRANCH, div: parts[0], date: parts[2] };
     }
     if (parts.length === 3) {
       const batch = parts[0];
       const guess = batch && batch[0];
       const div = DIVS[guess] && DIVS[guess].batches.includes(batch) ? guess : "B";
-      return { branch: DEFAULT_BRANCH, div, date: parts[1] };
+      return { year: DEF_YEAR, branch: DEFAULT_BRANCH, div, date: parts[1] };
     }
     return null;
   }
 
-  // One-time migration: clears Computers marks on overridden circular dates (Div B 2026-12-10; Div A & C 2026-12-11)
+  // One-time migration: clears SY Computers marks on overridden circular dates (Div B 2026-12-10; Div A & C 2026-12-11)
   // before returning them in `cleared` for backup under CLEARED_OVERRIDES_KEY.
   function applyOverrideClearMigration(rawOrState) {
     const state = migrateState(rawOrState);
@@ -649,7 +787,7 @@
     const kept = {};
     for (const [k, v] of Object.entries(rawMarks || {})) {
       const info = markDivAndDate(k);
-      if (info && OVERRIDE_CLEAR_PAIRS.has(info.branch + "|" + info.div + "|" + info.date)) {
+      if (info && info.year === DEF_YEAR && OVERRIDE_CLEAR_PAIRS.has(info.branch + "|" + info.div + "|" + info.date)) {
         cleared[k] = v;
       } else {
         kept[k] = v;
@@ -669,19 +807,22 @@
   function isFirstRun(...args) {
     const ctx = resolveCtx(args);
     const [marks] = ctx.rest;
+    const year = ctx.year;
     const branch = ctx.branch;
     const division = ctx.division;
     const batch = ctx.batch;
 
-    const bCfg = BRANCHES[branch];
-    const dCfg = bCfg && bCfg.divisions[division];
+    const bCfg = getBranchesObj(year)[branch];
+    const dCfg = bCfg && bCfg.divisions && bCfg.divisions[division];
     if (!dCfg) return true;
     const batches = dCfg.batches || [];
     if (batches.length > 0 && !batches.includes(batch)) return true;
 
-    const prefix = branch === DEFAULT_BRANCH
-      ? division + "|" + (batch || "-") + "|"
-      : branch + "|" + division + "|" + (batch || "-") + "|";
+    const prefix = year !== DEF_YEAR
+      ? year + "|" + branch + "|" + division + "|" + (batch || "-") + "|"
+      : branch === DEFAULT_BRANCH
+        ? division + "|" + (batch || "-") + "|"
+        : branch + "|" + division + "|" + (batch || "-") + "|";
     for (const [k, v] of Object.entries(marks || {})) {
       if (k.indexOf(prefix) === 0 && (v === "P" || v === "A" || v === "M" || v === "C")) {
         return false;
@@ -703,9 +844,9 @@
       return { changed: false, blocked: "invalid", reason: "Invalid brush", marks: nextMarks, prev: {} };
     }
 
-    const blocks = getLecturesForDate(ctx.branch, ctx.division, ctx.batch, date);
+    const blocks = getLecturesForDate(ctx.year, ctx.branch, ctx.division, ctx.batch, date);
     if (!blocks.length) {
-      const dc = dayColor(ctx.branch, ctx.division, ctx.batch, date, marks);
+      const dc = dayColor(ctx.year, ctx.branch, ctx.division, ctx.batch, date, marks);
       return { changed: false, blocked: "off", reason: dc.reason || "No lectures", marks: nextMarks, prev: {} };
     }
     if (date > today) {
@@ -750,14 +891,14 @@
       if (today === undefined) today = info.today;
       if (nowH === undefined) nowH = info.nowH;
     }
-    const effStart = branchStartDate(ctx.branch, ctx.division);
-    const effEnd = branchEndDate(ctx.branch, ctx.division);
+    const effStart = branchStartDate(ctx.year, ctx.branch, ctx.division);
+    const effEnd = branchEndDate(ctx.year, ctx.branch, ctx.division);
     const nextMarks = { ...(marks || {}) };
     const prev = {};
     let count = 0;
 
     for (let d = effStart; d <= today && (!effEnd || d <= effEnd); d = addDays(d, 1)) {
-      for (const b of getLecturesForDate(ctx.branch, ctx.division, ctx.batch, d)) {
+      for (const b of getLecturesForDate(ctx.year, ctx.branch, ctx.division, ctx.batch, d)) {
         if (!ended(b, today, nowH)) continue;
         for (const id of b.ids) {
           if (!nextMarks[id]) {
@@ -774,13 +915,15 @@
   function adjacentLectureDay(...args) {
     const ctx = resolveCtx(args);
     const [date, dir] = ctx.rest;
-    const effStart = branchStartDate(ctx.branch, ctx.division);
-    const effEnd = branchEndDate(ctx.branch, ctx.division);
-    const maxEnd = effEnd || (date > "2027-04-30" ? addDays(date, 31) : "2027-04-30");
+    const cal = getYearCalendar(ctx.year);
+    const calEnd = cal.months && cal.months.length ? cal.months[cal.months.length - 1] + "-30" : "2027-04-30";
+    const effStart = branchStartDate(ctx.year, ctx.branch, ctx.division);
+    const effEnd = branchEndDate(ctx.year, ctx.branch, ctx.division);
+    const maxEnd = effEnd || (date > calEnd ? addDays(date, 31) : calEnd);
     const step = dir < 0 ? -1 : 1;
     let d = addDays(date, step);
     while (d >= effStart && d <= maxEnd) {
-      if (getLecturesForDate(ctx.branch, ctx.division, ctx.batch, d).length > 0) return d;
+      if (getLecturesForDate(ctx.year, ctx.branch, ctx.division, ctx.batch, d).length > 0) return d;
       d = addDays(d, step);
     }
     return null;
@@ -793,6 +936,9 @@
     saturdayOccurrence,
     nowInfo,
     OFF,
+    OFF_BY_YEAR,
+    getYearList,
+    getYearCalendar,
     getBranchList,
     getDivisionsForBranch,
     getBatchesForDivision,

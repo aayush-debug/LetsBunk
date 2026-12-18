@@ -1,33 +1,59 @@
 (function (root) {
   "use strict";
 
-  const START = "2026-12-07";
-  const LAST = "2027-04-02";
   const KEY = "letsbunk:v2";
   const LEGACY_KEYS = ["bunkmaster.v1", "letsbunk.v1"];
   const CLEARED_OVERRIDES_KEY = "letsbunk:cleared-overrides";
-  const YEARS = ["SY"];
+  const DEFAULT_YEAR = "SY";
   const DEFAULT_BRANCH = "Computers";
 
-  // Non-lecture days from the term calendar (shared across branches and divisions).
-  const OFF_R = [
+  // Year-specific term calendars (term start, term end, display months, non-lecture dates).
+  const EVEN_SEM_OFF_R = [
     ["2026-12-25", "2026-12-31", "Christmas and winter break"],
     ["2027-01-01", "2027-01-01", "New Year's Day"],
     ["2027-01-16", "2027-01-16", "IA-I"],
+    ["2027-01-18", "2027-01-19", "IA-I"],
     ["2027-01-23", "2027-01-23", "Community's Day"],
-    ["2027-01-25", "2027-01-25", "IA-I"],
     ["2027-01-26", "2027-01-26", "Republic Day"],
-    ["2027-01-30", "2027-01-30", "IA-I"],
-    ["2027-02-02", "2027-02-07", "Alegria"],
+    ["2027-02-02", "2027-02-06", "Alegria"],
     ["2027-02-19", "2027-02-19", "Shiv Jayanti"],
     ["2027-03-06", "2027-03-06", "Maha Shivratri"],
     ["2027-03-10", "2027-03-10", "Ramzan Eid (tentative)"],
-    ["2027-03-20", "2027-03-20", "IA-II"],
     ["2027-03-22", "2027-03-22", "Holi"],
     ["2027-03-26", "2027-03-26", "Good Friday"],
-    ["2027-03-27", "2027-03-27", "IA-II"],
-    ["2027-04-03", "2027-04-03", "IA-II"]
+    ["2027-04-01", "2027-04-03", "IA-II"],
+    ["2027-04-05", "2027-04-06", "Submissions"],
+    ["2027-04-07", "2027-04-07", "Gudi Padwa"],
+    ["2027-04-08", "2027-04-10", "Viva / Practicals"],
+    ["2027-04-12", "2027-04-13", "Viva / Practicals"],
+    ["2027-04-14", "2027-04-14", "Ambedkar Jayanti"],
+    ["2027-04-15", "2027-04-15", "Ram Navami"],
+    ["2027-04-16", "2027-04-17", "End Sem Exam"],
+    ["2027-04-19", "2027-04-24", "End Sem Exam"],
+    ["2027-04-26", "2027-04-30", "End Sem Exam"],
+    ["2027-05-01", "2027-05-01", "Maharashtra Day"],
+    ["2027-05-17", "2027-05-17", "Bakri Eid (tentative)"]
   ];
+
+  const CALENDARS = {
+    SY: {
+      start: "2026-12-07",
+      last: "2027-03-31",
+      months: ["2026-12", "2027-01", "2027-02", "2027-03", "2027-04"],
+      offRanges: EVEN_SEM_OFF_R.map(r => r.slice())
+    },
+    TY: {
+      start: "2026-12-07",
+      last: "2027-03-31",
+      months: ["2026-12", "2027-01", "2027-02", "2027-03", "2027-04"],
+      offRanges: EVEN_SEM_OFF_R.map(r => r.slice())
+    }
+  };
+
+  // Legacy SY top-level aliases (kept intact for existing helpers and tests).
+  const START = CALENDARS.SY.start;
+  const LAST = CALENDARS.SY.last;
+  const OFF_R = CALENDARS.SY.offRanges;
 
   // Timetable schema: Branch > Division > Weekday (1=Mon..5=Fri, sat13=1st/3rd Sat, sat24=2nd/4th Sat).
   // Each slot: { start, end, sub, fac, room, type, batches } where batches is "all" or an array like ["A1"].
@@ -60,7 +86,7 @@
     batches: "all"
   });
 
-  const BRANCHES = {
+  const SY_BRANCHES = {
     Computers: {
       year: "SY",
       label: "Computers",
@@ -318,11 +344,71 @@
     }
   };
 
-  // Legacy alias for Computers divisions (keeps existing references working seamlessly).
+  function filterForBatch(slots, batch) {
+    return (slots || [])
+      .filter(s => s.batches === "all" || (Array.isArray(s.batches) && s.batches.includes(batch)))
+      .slice()
+      .sort((a, b) => a.start - b.start);
+  }
+
+  function buildDivisionBatches(divData) {
+    const batchKeys = divData.batches && divData.batches.length ? divData.batches : ["-"];
+    const out = {};
+    for (const batch of batchKeys) {
+      const weekdays = {};
+      for (const wd of [1, 2, 3, 4, 5]) {
+        weekdays[wd] = filterForBatch(divData.weekdays && divData.weekdays[wd], batch);
+      }
+      out[batch] = {
+        weekdays,
+        sat13: filterForBatch(divData.sat13, batch),
+        sat24: filterForBatch(divData.sat24, batch)
+      };
+    }
+    return out;
+  }
+
+  const ACADEMIC_YEARS = {
+    SY: {
+      label: "SY",
+      fullLabel: "Second Year (SY)",
+      calendar: CALENDARS.SY,
+      branches: SY_BRANCHES
+    },
+    TY: {
+      label: "TY",
+      fullLabel: "Third Year (TY)",
+      calendar: CALENDARS.TY,
+      branches: {
+        Computers: {
+          year: "TY",
+          label: "Computers",
+          shortLabel: "Comp",
+          divisions: {}
+        }
+      }
+    }
+  };
+
+  // Explicit Year > Branch > Division > Batch > Weekday tree built from ACADEMIC_YEARS.
+  const TIMETABLES = {};
+  for (const [yearKey, yearCfg] of Object.entries(ACADEMIC_YEARS)) {
+    TIMETABLES[yearKey] = {};
+    for (const [brKey, brCfg] of Object.entries(yearCfg.branches || {})) {
+      TIMETABLES[yearKey][brKey] = {};
+      for (const [divKey, divData] of Object.entries(brCfg.divisions || {})) {
+        TIMETABLES[yearKey][brKey][divKey] = buildDivisionBatches(divData);
+      }
+    }
+  }
+
+  const YEARS = Object.keys(ACADEMIC_YEARS);
+  // Legacy aliases for SY callers and tests.
+  const BRANCHES = ACADEMIC_YEARS.SY.branches;
   const DIVS = BRANCHES.Computers.divisions;
   const SAT = [PL()];
 
-  // One-off date-specific schedule overrides from college circulars (scoped to Computers unless keyed by branch).
+  // One-off date-specific schedule overrides from college circulars (scoped to SY Computers unless keyed by year/branch).
   // Replaces the full day for every batch of the listed division only; breaks are omitted and "-" hides faculty.
   const SCHEDULE_OVERRIDES = {
     "2026-12-10": {
@@ -341,9 +427,13 @@
     LEGACY_KEYS,
     CLEARED_OVERRIDES_KEY,
     YEARS,
+    DEFAULT_YEAR,
     DEFAULT_BRANCH,
+    CALENDARS,
     OFF_R,
     SAT,
+    ACADEMIC_YEARS,
+    TIMETABLES,
     BRANCHES,
     DIVS,
     SCHEDULE_OVERRIDES

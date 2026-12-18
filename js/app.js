@@ -1,12 +1,14 @@
 (function () {
   "use strict";
 
-  const { KEY, LEGACY_KEYS, CLEARED_OVERRIDES_KEY, BRANCHES, DIVS, DEFAULT_BRANCH } = window.LetsBunkData;
+  const { KEY, LEGACY_KEYS, CLEARED_OVERRIDES_KEY, ACADEMIC_YEARS, BRANCHES, DIVS, DEFAULT_YEAR, DEFAULT_BRANCH } = window.LetsBunkData;
   const {
     pad,
     D,
     addDays,
     nowInfo,
+    getYearList,
+    getYearCalendar,
     getBranchList,
     getDivisionsForBranch,
     getBatchesForDivision,
@@ -53,6 +55,7 @@
   let today;
   let nowH;
   let pickerOpen = false;
+  let pickerYear = null;
   let pickerBranch = null;
   let pickerDiv = null;
   let pendingSwitch = null;
@@ -139,9 +142,20 @@
     return "";
   }
 
+  function activeYear() {
+    const years = getYearList();
+    return st.year && years.includes(st.year) ? st.year : (DEFAULT_YEAR || years[0] || "SY");
+  }
+
+  function activeMonths() {
+    const cal = getYearCalendar(activeYear());
+    return (cal && cal.months && cal.months.length) ? cal.months : MONTHS;
+  }
+
   function clampMonth(ym) {
-    if (ym < MONTHS[0]) return MONTHS[0];
-    if (ym > MONTHS[MONTHS.length - 1]) return MONTHS[MONTHS.length - 1];
+    const months = activeMonths();
+    if (ym < months[0]) return months[0];
+    if (ym > months[months.length - 1]) return months[months.length - 1];
     return ym;
   }
 
@@ -180,22 +194,25 @@
   }
 
   function activeBranch() {
-    return st.branch && BRANCHES[st.branch] ? st.branch : DEFAULT_BRANCH;
+    const yr = activeYear();
+    const list = getBranchList(yr);
+    return st.branch && list.includes(st.branch) ? st.branch : (list[0] || DEFAULT_BRANCH);
   }
 
   function isConfigured() {
-    if (!st.branch || !BRANCHES[st.branch] || !st.division) return false;
-    const dCfg = BRANCHES[st.branch].divisions[st.division];
-    if (!dCfg) return false;
-    const batches = dCfg.batches || [];
+    if (!st.year || !getYearList().includes(st.year)) return false;
+    if (!st.branch || !getBranchList(st.year).includes(st.branch) || !st.division) return false;
+    const divs = getDivisionsForBranch(st.year, st.branch);
+    if (!divs.includes(st.division)) return false;
+    const batches = getBatchesForDivision(st.year, st.branch, st.division);
     return batches.length === 0 || batches.includes(st.batch);
   }
 
-  function profileLabel(branch, div, batch) {
-    const bCfg = branch && BRANCHES[branch];
-    if (!bCfg || !div) return "Pick branch & division";
+  function profileLabel(year, branch, div, batch) {
+    const yrCfg = year && ACADEMIC_YEARS && ACADEMIC_YEARS[year];
+    const bCfg = (yrCfg && yrCfg.branches && yrCfg.branches[branch]) || (BRANCHES && BRANCHES[branch]);
+    if (!year || !bCfg || !div) return "Pick year &amp; division";
     const shortB = bCfg.shortLabel || bCfg.label || branch;
-    const year = st.year || bCfg.year || "SY";
     return `${year} ${shortB}-${div}${batch ? ", " + batch : ""}`;
   }
 
@@ -537,7 +554,8 @@
   }
 
   function calendarHTML(phone) {
-    const idx = MONTHS.indexOf(calMonth);
+    const months = activeMonths();
+    const idx = months.indexOf(calMonth);
     const year = +calMonth.slice(0, 4);
     const month = +calMonth.slice(5, 7);
     const monthLabel = MONTH_NAMES[month - 1] + " " + year;
@@ -547,10 +565,11 @@
 
     let cells = DOW.map(d => `<div class="cal-dow">${d}</div>`).join("");
     for (let i = 0; i < offset; i++) cells += `<div></div>`;
+    const yr = activeYear();
     const br = activeBranch();
     for (let day = 1; day <= daysInMonth; day++) {
       const date = calMonth + "-" + pad(day);
-      const dc = dayColor(br, st.division, st.batch, date, st.marks);
+      const dc = dayColor(yr, br, st.division, st.batch, date, st.marks);
       const cls = `cal-day cal-${dc.color}${date === today ? " cal-today" : ""}${date === selectedDay && !quickMarkOn ? " cal-sel" : ""}`;
       const infoText = dc.reason || dc.color;
       const sym = calSymHTML(dc);
@@ -576,7 +595,7 @@
         <div class="cal-head">
           <button type="button" class="btn-ghost" data-cal-nav="-1"${idx <= 0 ? " disabled" : ""} aria-label="Previous month">${svgIcon("chevLeft")}</button>
           <b>${monthLabel}</b>
-          <button type="button" class="btn-ghost" data-cal-nav="1"${idx >= MONTHS.length - 1 ? " disabled" : ""} aria-label="Next month">${svgIcon("chevRight")}</button>
+          <button type="button" class="btn-ghost" data-cal-nav="1"${idx >= months.length - 1 ? " disabled" : ""} aria-label="Next month">${svgIcon("chevRight")}</button>
         </div>
         <div class="cal-grid" role="grid" aria-label="${monthLabel}">${cells}</div>
         <div class="cal-legend">
@@ -593,9 +612,10 @@
   }
 
   function phoneTodayHTML(S, overallBelow75, firstRun) {
+    const yr = activeYear();
     const br = activeBranch();
-    const blocks = getLecturesForDate(br, st.division, st.batch, today);
-    const dc = dayColor(br, st.division, st.batch, today, st.marks);
+    const blocks = getLecturesForDate(yr, br, st.division, st.batch, today);
+    const dc = dayColor(yr, br, st.division, st.batch, today, st.marks);
     const body = !blocks.length
       ? `<div class="lec-empty">${dc.reason || "No lectures today"}</div>`
       : blocks.map(b => card(b, S, true, overallBelow75, firstRun)).join("");
@@ -612,12 +632,13 @@
   }
 
   function next7DaysHTML(S, overallBelow75, phone, firstRun) {
+    const yr = activeYear();
     const br = activeBranch();
     let groups = "";
     for (let i = 0; i < 7; i++) {
       const date = addDays(today, i);
-      const bl = getLecturesForDate(br, st.division, st.batch, date);
-      const dc = dayColor(br, st.division, st.batch, date, st.marks);
+      const bl = getLecturesForDate(yr, br, st.division, st.batch, date);
+      const dc = dayColor(yr, br, st.division, st.batch, date, st.marks);
       const dayBody = !bl.length
         ? `<div class="lec-empty">${dc.reason || "No lectures"}</div>`
         : bl.map(b => card(b, S, false, overallBelow75, firstRun)).join("");
@@ -652,14 +673,15 @@
 
   function sheetHTML(S, overallBelow75, phone, firstRun) {
     if (!selectedDay) return "";
+    const yr = activeYear();
     const br = activeBranch();
-    const blocks = getLecturesForDate(br, st.division, st.batch, selectedDay);
-    const dc = dayColor(br, st.division, st.batch, selectedDay, st.marks);
+    const blocks = getLecturesForDate(yr, br, st.division, st.batch, selectedDay);
+    const dc = dayColor(yr, br, st.division, st.batch, selectedDay, st.marks);
     const isToday = selectedDay === today;
-    const isOverridden = !!overrideFor(br, st.division, selectedDay);
+    const isOverridden = !!overrideFor(yr, br, st.division, selectedDay);
     const heading = `${label(selectedDay)}${isToday ? " (today)" : ""}`;
-    const prevLectureDay = phone ? adjacentLectureDay(br, st.division, st.batch, selectedDay, -1) : null;
-    const nextLectureDay = phone ? adjacentLectureDay(br, st.division, st.batch, selectedDay, 1) : null;
+    const prevLectureDay = phone ? adjacentLectureDay(yr, br, st.division, st.batch, selectedDay, -1) : null;
+    const nextLectureDay = phone ? adjacentLectureDay(yr, br, st.division, st.batch, selectedDay, 1) : null;
 
     let content = isOverridden
       ? `<p class="sheet-note">Revised schedule for this date (circular)</p>`
@@ -760,12 +782,12 @@
     if (pendingSwitch && canClose) {
       return `<div class="overlay">
         <div class="overlay-back" data-close-picker="1"></div>
-        <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-label="Confirm changing branch, division, or batch">
+        <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-label="Confirm changing year, branch, division, or batch">
           <div class="row">
             <h2>Change class?</h2>
             <button type="button" class="icon-btn" data-close-picker="1">Close</button>
           </div>
-          <p class="modal-copy">Switch from <b>${profileLabel(st.branch, st.division, st.batch)}</b> to <b>${profileLabel(pendingSwitch.branch, pendingSwitch.division, pendingSwitch.batch)}</b>?</p>
+          <p class="modal-copy">Switch from <b>${profileLabel(st.year, st.branch, st.division, st.batch)}</b> to <b>${profileLabel(pendingSwitch.year, pendingSwitch.branch, pendingSwitch.division, pendingSwitch.batch)}</b>?</p>
           <p class="mut" style="margin: 8px 0 0">Your saved attendance marks are kept on this device and won't be wiped.</p>
           <div class="confirm-actions">
             <button type="button" class="icon-btn" data-cancel-switch="1">Back</button>
@@ -775,24 +797,28 @@
       </div>`;
     }
 
-    const branchKeys = getBranchList();
-    const activeBr = pickerBranch && BRANCHES[pickerBranch] ? pickerBranch : null;
-    const divKeys = activeBr ? getDivisionsForBranch(activeBr) : [];
-    const activeDiv = activeBr && pickerDiv && BRANCHES[activeBr].divisions[pickerDiv] ? pickerDiv : null;
-    const batches = activeBr && activeDiv ? getBatchesForDivision(activeBr, activeDiv) : [];
+    const yearKeys = getYearList();
+    const activeYr = pickerYear && yearKeys.includes(pickerYear) ? pickerYear : null;
+    const branchKeys = activeYr ? getBranchList(activeYr) : [];
+    const activeBr = activeYr && pickerBranch && branchKeys.includes(pickerBranch) ? pickerBranch : null;
+    const divKeys = activeBr ? getDivisionsForBranch(activeYr, activeBr) : [];
+    const activeDiv = activeBr && pickerDiv && divKeys.includes(pickerDiv) ? pickerDiv : null;
+    const batches = activeBr && activeDiv ? getBatchesForDivision(activeYr, activeBr, activeDiv) : [];
+    const branchLabel = (br) => (ACADEMIC_YEARS[activeYr] && ACADEMIC_YEARS[activeYr].branches[br] && ACADEMIC_YEARS[activeYr].branches[br].label) || br;
 
     return `<div class="overlay">
       <div class="overlay-back"${canClose ? ' data-close-picker="1"' : ""}></div>
-      <div class="modal" role="dialog" aria-modal="true" aria-label="Pick your branch, division and batch">
+      <div class="modal" role="dialog" aria-modal="true" aria-label="Pick your year, branch, division and batch">
         <div class="row">
           <h2>Set up your timetable</h2>
           ${canClose ? '<button type="button" class="icon-btn" data-close-picker="1">Close</button>' : ""}
         </div>
-        <p class="modal-copy">SY even semester. Your timetable and lab slots depend on your selection.</p>
-        <div class="picker-label">Branch</div>
-        <div class="seg seg-picker">${branchKeys.map(x => `<button type="button" class="${activeBr === x ? "on" : ""}" data-branch="${x}">${BRANCHES[x].label}</button>`).join("")}</div>
-        ${divKeys.length ? `<div class="picker-label">Division</div><div class="seg seg-picker">${divKeys.map(x => `<button type="button" class="${activeDiv === x ? "on" : ""}" data-div="${x}">${x}</button>`).join("")}</div>` : ""}
-        ${batches.length ? `<div class="picker-label">Batch</div><div class="seg seg-picker">${batches.map(x => `<button type="button" class="${st.branch === activeBr && st.division === activeDiv && st.batch === x ? "on" : ""}" data-b="${x}">${x}</button>`).join("")}</div>` : ""}
+        <p class="modal-copy">Choose your year, branch, division and batch. Your timetable and lab slots depend on your selection.</p>
+        <div class="picker-label">Year</div>
+        <div class="seg seg-picker">${yearKeys.map(x => `<button type="button" class="${activeYr === x ? "on" : ""}" data-year="${x}">${x}</button>`).join("")}</div>
+        ${branchKeys.length ? `<div class="picker-label">Branch</div><div class="seg seg-picker">${branchKeys.map(x => `<button type="button" class="${activeBr === x ? "on" : ""}" data-branch="${x}">${branchLabel(x)}</button>`).join("")}</div>` : ""}
+        ${divKeys.length ? `<div class="picker-label">Division</div><div class="seg seg-picker">${divKeys.map(x => `<button type="button" class="${activeDiv === x ? "on" : ""}" data-div="${x}">${x}</button>`).join("")}</div>` : (activeYr && activeBr ? `<p class="mut" style="margin: 12px 0 0">Timetable for ${activeYr} ${branchLabel(activeBr)} hasn't been added yet.</p>` : "")}
+        ${batches.length ? `<div class="picker-label">Batch</div><div class="seg seg-picker">${batches.map(x => `<button type="button" class="${st.year === activeYr && st.branch === activeBr && st.division === activeDiv && st.batch === x ? "on" : ""}" data-b="${x}">${x}</button>`).join("")}</div>` : ""}
       </div>
     </div>`;
   }
@@ -860,7 +886,7 @@
     const app = $("#app");
     const phone = isPhone();
     const configured = isConfigured();
-    const chipLabel = configured ? profileLabel(st.branch, st.division, st.batch) : "Pick branch &amp; division";
+    const chipLabel = configured ? profileLabel(st.year, st.branch, st.division, st.batch) : "Pick year &amp; division";
     const header = `<header><h1 class="wordmark">LetsBunk</h1><button type="button" class="chip" data-open-picker="1">${chipLabel}</button></header>`;
 
     let body = noticesHTML() + (phone ? "" : welcomeCardHTML());
@@ -871,12 +897,13 @@
     let fillPreview = { count: 0 };
 
     if (configured) {
+      const yr = activeYear();
       const br = activeBranch();
-      S = stats(br, st.division, st.batch, st.marks, today, nowH);
+      S = stats(yr, br, st.division, st.batch, st.marks, today, nowH);
       ov = overallStats(S);
-      firstRun = isFirstRun(br, st.division, st.batch, st.marks);
+      firstRun = isFirstRun(yr, br, st.division, st.batch, st.marks);
       if (phone && (firstRun || confirmFillOpen)) {
-        fillPreview = fillUnmarkedPast(br, st.division, st.batch, st.marks, today, nowH);
+        fillPreview = fillUnmarkedPast(yr, br, st.division, st.batch, st.marks, today, nowH);
       }
 
       const exactPct = ov.held ? Math.min(100, (100 * ov.att) / ov.held).toFixed(2) : "0";
@@ -949,7 +976,7 @@
         <section class="panel panel-shadow hero-panel">
           <div class="sub-heading">Overall attendance</div>
           <div class="big big-empty">&mdash;</div>
-          <div class="mut">Pick your branch, division and batch to see your attendance and timetable.</div>
+          <div class="mut">Pick your year, branch, division and batch to see your attendance and timetable.</div>
         </section>
       </div>`;
     }
@@ -971,10 +998,13 @@
     if (didAnimateHero) heroAnimated = true;
   }
 
-  function commitSelection(targetBranch, targetDiv, targetBatch) {
+  function commitSelection(targetYear, targetBranch, targetDiv, targetBatch) {
+    st.year = targetYear;
     st.branch = targetBranch;
     st.division = targetDiv;
     st.batch = targetBatch || null;
+    calMonth = clampMonth(calMonth || today.slice(0, 7));
+    st.calMonth = calMonth;
     undoStack.length = 0;
     expandedSubs.clear();
     clearToast();
@@ -985,7 +1015,7 @@
   }
 
   document.addEventListener("click", e => {
-    const t = e.target.closest("[data-open-picker],[data-close-picker],[data-branch],[data-div],[data-b],[data-cancel-switch],[data-confirm-switch],[data-dismiss],[data-dismiss-override],[data-dismiss-corrupt],[data-dismiss-save-err],[data-cal-nav],[data-jump-today],[data-toggle-quick],[data-qm-brush],[data-qm-undo],[data-qm-done],[data-day],[data-close-sheet],[data-sheet-nav],[data-day-mark],[data-m],[data-toggle-sub],[data-toggle-next7],[data-open-fill-confirm],[data-close-confirm],[data-confirm-fill],[data-toast-undo]");
+    const t = e.target.closest("[data-open-picker],[data-close-picker],[data-year],[data-branch],[data-div],[data-b],[data-cancel-switch],[data-confirm-switch],[data-dismiss],[data-dismiss-override],[data-dismiss-corrupt],[data-dismiss-save-err],[data-cal-nav],[data-jump-today],[data-toggle-quick],[data-qm-brush],[data-qm-undo],[data-qm-done],[data-day],[data-close-sheet],[data-sheet-nav],[data-day-mark],[data-m],[data-toggle-sub],[data-toggle-next7],[data-open-fill-confirm],[data-close-confirm],[data-confirm-fill],[data-toast-undo]");
     if (!t) return;
     e.preventDefault();
     const d = t.dataset;
@@ -996,47 +1026,55 @@
     if (d.openPicker) {
       if (toastState && !toastState.undoPrev) clearToast();
       pickerOpen = true;
+      pickerYear = st.year || null;
       pickerBranch = st.branch || null;
       pickerDiv = st.division || null;
       pendingSwitch = null;
       syncOverlayHistoryOnOpen();
     } else if (d.closePicker) {
       if (isConfigured()) closeModalUI();
+    } else if ("year" in d) {
+      if (d.year && getYearList().includes(d.year)) {
+        pickerYear = d.year;
+        pickerBranch = null;
+        pickerDiv = null;
+        pendingSwitch = null;
+      }
     } else if ("branch" in d) {
-      if (d.branch && BRANCHES[d.branch]) {
+      if (pickerYear && d.branch && getBranchList(pickerYear).includes(d.branch)) {
         pickerBranch = d.branch;
         pickerDiv = null;
         pendingSwitch = null;
       }
     } else if ("div" in d) {
-      if (pickerBranch && BRANCHES[pickerBranch] && BRANCHES[pickerBranch].divisions[d.div]) {
+      if (pickerYear && pickerBranch && getDivisionsForBranch(pickerYear, pickerBranch).includes(d.div)) {
         pickerDiv = d.div;
-        const batches = getBatchesForDivision(pickerBranch, pickerDiv);
+        const batches = getBatchesForDivision(pickerYear, pickerBranch, pickerDiv);
         if (batches.length === 0) {
           if (!isConfigured()) {
-            shouldSave = commitSelection(pickerBranch, pickerDiv, null);
-          } else if (st.branch === pickerBranch && st.division === pickerDiv && !st.batch) {
+            shouldSave = commitSelection(pickerYear, pickerBranch, pickerDiv, null);
+          } else if (st.year === pickerYear && st.branch === pickerBranch && st.division === pickerDiv && !st.batch) {
             closeModalUI();
           } else {
-            pendingSwitch = { branch: pickerBranch, division: pickerDiv, batch: null };
+            pendingSwitch = { year: pickerYear, branch: pickerBranch, division: pickerDiv, batch: null };
           }
         }
       }
     } else if ("b" in d) {
-      if (pickerBranch && pickerDiv && getBatchesForDivision(pickerBranch, pickerDiv).includes(d.b)) {
+      if (pickerYear && pickerBranch && pickerDiv && getBatchesForDivision(pickerYear, pickerBranch, pickerDiv).includes(d.b)) {
         if (!isConfigured()) {
-          shouldSave = commitSelection(pickerBranch, pickerDiv, d.b);
-        } else if (st.branch === pickerBranch && st.division === pickerDiv && st.batch === d.b) {
+          shouldSave = commitSelection(pickerYear, pickerBranch, pickerDiv, d.b);
+        } else if (st.year === pickerYear && st.branch === pickerBranch && st.division === pickerDiv && st.batch === d.b) {
           closeModalUI();
         } else {
-          pendingSwitch = { branch: pickerBranch, division: pickerDiv, batch: d.b };
+          pendingSwitch = { year: pickerYear, branch: pickerBranch, division: pickerDiv, batch: d.b };
         }
       }
     } else if (d.cancelSwitch) {
       pendingSwitch = null;
     } else if (d.confirmSwitch) {
       if (pendingSwitch) {
-        shouldSave = commitSelection(pendingSwitch.branch, pendingSwitch.division, pendingSwitch.batch);
+        shouldSave = commitSelection(pendingSwitch.year, pendingSwitch.branch, pendingSwitch.division, pendingSwitch.batch);
       }
     } else if (d.dismiss) {
       st.welcomeDismissed = true;
@@ -1051,9 +1089,10 @@
     } else if (d.dismissSaveErr) {
       saveErrorDismissed = true;
     } else if (d.calNav) {
-      const idx = MONTHS.indexOf(calMonth) + Number(d.calNav);
-      if (idx >= 0 && idx < MONTHS.length) {
-        calMonth = MONTHS[idx];
+      const months = activeMonths();
+      const idx = months.indexOf(calMonth) + Number(d.calNav);
+      if (idx >= 0 && idx < months.length) {
+        calMonth = months[idx];
         st.calMonth = calMonth;
         if (isConfigured()) {
           mutatedAfterBoot = true;
@@ -1093,7 +1132,7 @@
       if (Date.now() - lastSwipeAt < 350) return;
       if (quickMarkOn && isPhone()) {
         tick();
-        const res = applyBrush(activeBranch(), st.division, st.batch, d.day, quickBrush, st.marks, today, nowH);
+        const res = applyBrush(activeYear(), activeBranch(), st.division, st.batch, d.day, quickBrush, st.marks, today, nowH);
         if (!res.changed) {
           showToast(res.reason || "No lectures", { duration: 2400 });
         } else {
@@ -1112,7 +1151,7 @@
     } else if (d.closeSheet) {
       closeModalUI();
     } else if (d.sheetNav && selectedDay) {
-      const nextDay = adjacentLectureDay(activeBranch(), st.division, st.batch, selectedDay, Number(d.sheetNav));
+      const nextDay = adjacentLectureDay(activeYear(), activeBranch(), st.division, st.batch, selectedDay, Number(d.sheetNav));
       if (nextDay) {
         selectedDay = nextDay;
         calMonth = clampMonth(nextDay.slice(0, 7));
@@ -1120,7 +1159,7 @@
       }
     } else if (d.dayMark && selectedDay) {
       tick();
-      for (const b of getLecturesForDate(activeBranch(), st.division, st.batch, selectedDay)) {
+      for (const b of getLecturesForDate(activeYear(), activeBranch(), st.division, st.batch, selectedDay)) {
         if (ended(b, today, nowH)) {
           b.ids.forEach(k => { st.marks[k] = d.dayMark; });
         }
@@ -1129,13 +1168,14 @@
       shouldSave = true;
       isMarkAction = true;
     } else if (d.m) {
+      const yr = activeYear();
       const br = activeBranch();
       const s = +d.s;
       const h = +d.h;
-      const k0 = markKey(br, st.division, st.batch, d.d, s);
+      const k0 = markKey(yr, br, st.division, st.batch, d.d, s);
       const cur = st.marks[k0];
       for (let i = 0; i < h; i++) {
-        const k = markKey(br, st.division, st.batch, d.d, s + i);
+        const k = markKey(yr, br, st.division, st.batch, d.d, s + i);
         if (cur == d.m) delete st.marks[k];
         else st.marks[k] = d.m;
       }
@@ -1155,7 +1195,7 @@
       closeModalUI();
     } else if (d.confirmFill) {
       tick();
-      const res = fillUnmarkedPast(activeBranch(), st.division, st.batch, st.marks, today, nowH);
+      const res = fillUnmarkedPast(activeYear(), activeBranch(), st.division, st.batch, st.marks, today, nowH);
       closeModalUI();
       if (res.changed) {
         st.marks = res.marks;
@@ -1206,9 +1246,10 @@
       swipeStart = null;
       if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.25) {
         lastSwipeAt = Date.now();
-        const idx = MONTHS.indexOf(calMonth) + (dx < 0 ? 1 : -1);
-        if (idx >= 0 && idx < MONTHS.length) {
-          calMonth = MONTHS[idx];
+        const months = activeMonths();
+        const idx = months.indexOf(calMonth) + (dx < 0 ? 1 : -1);
+        if (idx >= 0 && idx < months.length) {
+          calMonth = months[idx];
           st.calMonth = calMonth;
           if (isConfigured()) {
             mutatedAfterBoot = true;
@@ -1285,7 +1326,7 @@
       render();
       return;
     }
-    const crossed = isConfigured() && getLecturesForDate(activeBranch(), st.division, st.batch, today)
+    const crossed = isConfigured() && getLecturesForDate(activeYear(), activeBranch(), st.division, st.batch, today)
       .some(b => b.s + b.h > prevNowH && b.s + b.h <= nowH);
     if (crossed) render();
   }
@@ -1331,15 +1372,21 @@
     if (lsRaw) {
       const parsed = parseState(lsRaw);
       if (parsed.ok) {
+        let hadSavedYear = false;
         let hadSavedBranch = false;
-        try { hadSavedBranch = !!JSON.parse(lsRaw).branch; } catch (e) {}
+        try {
+          const parsedRaw = JSON.parse(lsRaw);
+          hadSavedYear = !!parsedRaw.year;
+          hadSavedBranch = !!parsedRaw.branch;
+        } catch (e) {}
         const lsMig = runOverrideMigration(parsed.state);
         st = lsMig.state;
         calMonth = st.calMonth ? clampMonth(st.calMonth) : clampMonth(today.slice(0, 7));
         pickerOpen = !isConfigured();
+        pickerYear = st.year;
         pickerBranch = st.branch;
         pickerDiv = st.division;
-        if (lsMig.didClear || !parsed.state["overrides-v2"] || (!hadSavedBranch && st.branch)) {
+        if (lsMig.didClear || !parsed.state["overrides-v2"] || (!hadSavedYear && st.year) || (!hadSavedBranch && st.branch)) {
           save({ keepTimestamp: !lsMig.didClear });
         }
         // Render immediately so returning users never see the picker or an empty dashboard.
@@ -1356,6 +1403,7 @@
               if (lsMig.didClear || idbMig.didClear) st.overrideNotice = true;
               calMonth = st.calMonth ? clampMonth(st.calMonth) : calMonth;
               pickerOpen = !isConfigured();
+              pickerYear = st.year;
               pickerBranch = st.branch;
               pickerDiv = st.division;
               save({ keepTimestamp: !idbMig.didClear });
@@ -1388,6 +1436,7 @@
         st = mig.state;
         calMonth = st.calMonth ? clampMonth(st.calMonth) : clampMonth(today.slice(0, 7));
         pickerOpen = !isConfigured();
+        pickerYear = st.year;
         pickerBranch = st.branch;
         pickerDiv = st.division;
         corruptNotice = `Saved data in this browser couldn't be read (raw copy kept in ${corruptKey}), so LetsBunk restored your marks from the local mirror.`;
@@ -1396,7 +1445,7 @@
         return;
       }
 
-      corruptNotice = `Saved data in this browser couldn't be read (raw copy kept in ${corruptKey}). Pick your branch, division and batch to start fresh.`;
+      corruptNotice = `Saved data in this browser couldn't be read (raw copy kept in ${corruptKey}). Pick your year, branch, division and batch to start fresh.`;
       calMonth = clampMonth(today.slice(0, 7));
       pickerOpen = false;
       render();
@@ -1410,6 +1459,7 @@
       st = mig.state;
       calMonth = st.calMonth ? clampMonth(st.calMonth) : clampMonth(today.slice(0, 7));
       pickerOpen = !isConfigured();
+      pickerYear = st.year;
       pickerBranch = st.branch;
       pickerDiv = st.division;
       save({ keepTimestamp: !mig.didClear });
@@ -1432,6 +1482,7 @@
       if (!st.savedAt) st.savedAt = Date.now();
       calMonth = st.calMonth ? clampMonth(st.calMonth) : clampMonth(today.slice(0, 7));
       pickerOpen = !isConfigured();
+      pickerYear = st.year;
       pickerBranch = st.branch;
       pickerDiv = st.division;
       save({ keepTimestamp: true });
@@ -1444,6 +1495,7 @@
     st["overrides-v2"] = true;
     calMonth = clampMonth(today.slice(0, 7));
     pickerOpen = true;
+    pickerYear = null;
     pickerBranch = null;
     pickerDiv = null;
     render();
