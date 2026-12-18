@@ -865,7 +865,10 @@ test("BRANCHES structured timetable data and saturdayOccurrence helper", () => {
   assert.deepEqual(getDivisionsForBranch("Computers"), ["A", "B", "C"]);
   assert.deepEqual(getDivisionsForBranch("SY", "Computers"), ["A", "B", "C"]);
   assert.deepEqual(getDivisionsForBranch("IT"), ["A", "B"]);
-  assert.deepEqual(getDivisionsForBranch("TY", "Computers"), []);
+  assert.deepEqual(getDivisionsForBranch("TY", "Computers"), ["A", "B", "C"]);
+  assert.deepEqual(getBatchesForDivision("TY", "Computers", "A"), ["A1", "A2", "A3"]);
+  assert.deepEqual(getBatchesForDivision("TY", "Computers", "B"), ["B1", "B2", "B3"]);
+  assert.deepEqual(getBatchesForDivision("TY", "Computers", "C"), ["C1", "C2", "C3", "C4"]);
   assert.deepEqual(getBatchesForDivision("IT", "A"), ["A1", "A2", "A3"]);
   assert.deepEqual(getBatchesForDivision("SY", "IT", "B"), ["B1", "B2", "B3"]);
 
@@ -1103,6 +1106,108 @@ test("year-specific calendars, Year > Branch > Division > Batch > Weekday tree, 
   assert.equal(markKey("TY", "Computers", "A", "A1", "2026-12-14", 10), "TY|Computers|A|A1|2026-12-14|10");
   assert.equal(markKey("SY", "Computers", "A", "A1", "2026-12-14", 10), "A|A1|2026-12-14|10");
   assert.equal(markKey("SY", "IT", "A", "A1", "2026-12-14", 10), "IT|A|A1|2026-12-14|10");
+});
+
+test("TY Computers divisions A, B, C have exact batch labs, rooms, Saturday patterns, and isolated 6-part marks", () => {
+  const expectedLabs = {
+    A: ["BDA LAB", "ML-LAB", "NLP LAB", "SPCC-LAB"],
+    B: ["BDA LAB", "ML-LAB", "NLP LAB", "SPCC-LAB"],
+    C: ["EHCL LAB", "ML-LAB", "NCS LAB", "SPCC-LAB"]
+  };
+
+  for (const div of ["A", "B", "C"]) {
+    for (const batch of getBatchesForDivision("TY", "Computers", div)) {
+      const labs = [];
+      for (let i = 0; i < 5; i++) {
+        const d = addDays("2026-12-14", i);
+        for (const b of getLecturesForDate("TY", "Computers", div, batch, d)) {
+          if (b.type === "lab") {
+            assert.equal(b.h, 2, `TY/Computers/${div}/${batch} ${b.sub} lab must be 2h`);
+            labs.push(b.sub);
+          }
+          assert.notEqual(b.sub, "Student Chapter Activity");
+        }
+      }
+      assert.deepEqual(labs.slice().sort(), expectedLabs[div], `TY/Computers/${div}/${batch} weekly labs mismatch`);
+
+      // Saturday 1/3 vs 2/4: 3 morning hours, no Placement Activity, no 5th Saturday lectures.
+      const sat13 = getLecturesForDate("TY", "Computers", div, batch, "2026-12-19"); // 3rd Sat
+      const sat24 = getLecturesForDate("TY", "Computers", div, batch, "2026-12-12"); // 2nd Sat
+      assert.equal(sat13.reduce((s, b) => s + b.h, 0), 3);
+      assert.equal(sat24.reduce((s, b) => s + b.h, 0), 3);
+      assert.deepEqual(getLecturesForDate("TY", "Computers", div, batch, "2027-01-30"), []);
+    }
+  }
+
+  // Spot-check exact faculty codes, rooms, and 2h/1h splits across Div A, B, C.
+  assert.deepEqual(
+    getLecturesForDate("TY", "Computers", "A", "A1", "2026-12-14").map(b => [b.s, b.h, b.sub, b.fac, b.room]),
+    [
+      [10, 2, "NLP LAB", "NEA", "S-207"],
+      [12, 1, "SPCC", "MSK", "R-402"],
+      [13, 1, "DL3-BDA", "MEM", "R-402"],
+      [15, 2, "Project A", "-", "R-402"]
+    ]
+  );
+  assert.deepEqual(
+    getLecturesForDate("TY", "Computers", "B", "B2", "2026-12-18").map(b => [b.s, b.h, b.sub, b.fac, b.room]),
+    [
+      [10, 1, "ML", "PAJ", "R-201"],
+      [11, 1, "SPCC", "PPS", "R-201"],
+      [12, 1, "DL4-NLP", "DHA", "R-201"],
+      [14, 1, "DL3-BDA", "NEA", "R-201"],
+      [15, 1, "ILOC-PE", "Dr.Padmakshan", "P-401"],
+      [16, 1, "Project A", "-", "R-201"]
+    ]
+  );
+  assert.deepEqual(
+    getLecturesForDate("TY", "Computers", "C", "C4", "2026-12-18").map(b => [b.s, b.h, b.sub, b.fac, b.room]),
+    [
+      [10, 1, "ML", "AVP", "R-202"],
+      [11, 1, "DLOC-EHCL", "KSC", "R-202"],
+      [12, 2, "ML-LAB", "PAJ", "S-205"],
+      [15, 1, "ILOC-PE", "Dr.Padmakshan", "P-401"],
+      [16, 1, "Project A", "-", "R-202"]
+    ]
+  );
+  assert.deepEqual(
+    getLecturesForDate("TY", "Computers", "C", "C1", "2026-12-19").map(b => [b.s, b.h, b.sub, b.fac, b.room]),
+    [
+      [10, 2, "DLOC-EHCL", "KSC", "R-202"],
+      [12, 1, "SPCC", "PPS", "R-202"]
+    ]
+  );
+
+  // Saved TY state round-trips through serializeState/parseState and updates TY stats cleanly.
+  const tyMarks = {
+    [markKey("TY", "Computers", "C", "C4", "2026-12-14", 10)]: "P",
+    [markKey("TY", "Computers", "C", "C4", "2026-12-18", 12)]: "P",
+    [markKey("TY", "Computers", "C", "C4", "2026-12-18", 13)]: "P"
+  };
+  const parsedTY = parseState(serializeState({
+    v: 2,
+    year: "TY",
+    branch: "Computers",
+    division: "C",
+    batch: "C4",
+    marks: tyMarks,
+    welcomeDismissed: true,
+    calMonth: "2026-12",
+    savedAt: 12000,
+    "overrides-v2": true,
+    overrideNotice: false
+  }));
+  assert.equal(parsedTY.ok, true);
+  assert.equal(parsedTY.state.year, "TY");
+  assert.equal(parsedTY.state.branch, "Computers");
+  assert.equal(parsedTY.state.division, "C");
+  assert.equal(parsedTY.state.batch, "C4");
+  assert.deepEqual(parsedTY.state.marks, tyMarks);
+
+  const tyStats = stats("TY", "Computers", "C", "C4", tyMarks, "2026-12-18", 18);
+  assert.equal(tyStats["ML-LAB"].att, 2); // 2026-12-18 ML-LAB (2h) marked P; 2026-12-11 ML-LAB (2h) unmarked -> missed
+  assert.equal(tyStats["ML-LAB"].miss, 2);
+  assert.equal(tyStats["ML-LAB"].held, 4);
 });
 
 console.log(`All ${passed} tests passed.`);

@@ -76,6 +76,15 @@
     type,
     batches: [batch]
   });
+  const S = (start, hours, type, sub, fac, room, batches) => ({
+    start,
+    end: start + hours,
+    sub,
+    fac: fac || "-",
+    room: room || null,
+    type: type || "lecture",
+    batches: batches || "all"
+  });
   const PL = room => ({
     start: 10,
     end: 11,
@@ -384,7 +393,164 @@
           year: "TY",
           label: "Computers",
           shortLabel: "Comp",
-          divisions: {}
+          start: "2026-12-07",
+          divisions: {
+            A: {
+              year: "TY",
+              stream: "AIDS",
+              room: "R-402",
+              batches: ["A1", "A2", "A3"],
+              weekdays: {
+                1: [
+                  P2(10, "lab", "NLP LAB", "NEA", "S-207", "A1"),
+                  P2(10, "lab", "BDA LAB", "MEM", "R-101 B", "A2"),
+                  P2(10, "lab", "ML-LAB", "AVP", "S-206", "A3"),
+                  L(12, "SPCC", "MSK", "R-402"),
+                  L(13, "DL3-BDA", "MEM", "R-402"),
+                  S(15, 2, "other", "Project A", "-", "R-402")
+                ],
+                2: [
+                  L(10, "ILOC", "-"),
+                  L(11, "DL4-NLP", "SSG", "R-402"),
+                  L(12, "ML", "JSD", "R-402"),
+                  P2(14, "lab", "ML-LAB", "AVP", "S-205", "A1"),
+                  P2(14, "lab", "SPCC-LAB", "MSK", "S-208", "A2"),
+                  P2(14, "lab", "NLP LAB", "NEA", "S-207", "A3")
+                ],
+                3: [
+                  L(10, "DL3-BDA", "MEM", "R-402"),
+                  L(11, "SPCC", "MSK", "R-402"),
+                  L(12, "DL4-NLP", "SSG", "R-402"),
+                  L(13, "ML", "JSD", "R-402"),
+                  S(15, 2, "lecture", "ILOC", "-")
+                ],
+                4: [
+                  L(10, "SPCC", "MSK", "R-402"),
+                  L(11, "DL4-NLP", "SSG", "R-402"),
+                  P2(12, "lab", "BDA LAB", "MEM", "R-101 B", "A1"),
+                  P2(12, "lab", "NLP LAB", "NEA", "S-207", "A2"),
+                  P2(12, "lab", "SPCC-LAB", "MSK", "S-208", "A3"),
+                  S(15, 2, "other", "Project A", "-", "R-402")
+                ],
+                5: [
+                  L(10, "ML", "JSD", "R-402"),
+                  L(11, "DL3-BDA", "MEM", "R-402"),
+                  P2(12, "lab", "SPCC-LAB", "SGJ", "S-208", "A1"),
+                  P2(12, "lab", "ML-LAB", "AVP", "S-206", "A2"),
+                  P2(12, "lab", "BDA LAB", "MEM", "R-101 B", "A3"),
+                  S(15, 2, "other", "Project A", "-", "R-402")
+                ]
+              },
+              sat13: [L(10, "SPCC", "MSK", "R-402"), S(11, 2, "lecture", "DL3-BDA", "MEM", "R-402")],
+              sat24: [L(10, "ML", "JSD", "R-402"), S(11, 2, "lecture", "DL4-NLP", "SSG", "R-402")]
+            },
+            B: {
+              year: "TY",
+              stream: "AIDS",
+              room: "R-201",
+              batches: ["B1", "B2", "B3"],
+              weekdays: {
+                1: [
+                  L(10, "DL4-NLP", "DHA", "R-201"),
+                  L(11, "SPCC", "PPS", "R-201"),
+                  P2(12, "lab", "SPCC-LAB", "SGJ", "S-208", "B1"),
+                  P2(12, "lab", "ML-LAB", "PAJ", "S-110", "B2"),
+                  P2(12, "lab", "NLP LAB", "DHA", "S-207", "B3"),
+                  S(15, 2, "lecture", "ILOC-PE", "Dr.Padmakshan", "P-401")
+                ],
+                2: [
+                  L(10, "ILOC", "-"),
+                  L(11, "ML", "PAJ", "R-201"),
+                  P2(12, "lab", "NLP LAB", "DHA", "S-107", "B1"),
+                  P2(12, "lab", "SPCC-LAB", "SGJ", "S-208", "B2"),
+                  P2(12, "lab", "BDA LAB", "NEA", "R-101 B", "B3"),
+                  S(15, 2, "other", "Project A", "-", "R-201")
+                ],
+                3: [
+                  P2(10, "lab", "ML-LAB", "PAJ", "S-205", "B1"),
+                  P2(10, "lab", "BDA LAB", "NEA", "R-101 B", "B2"),
+                  P2(10, "lab", "SPCC-LAB", "SGJ", "S-208", "B3"),
+                  L(12, "DL3-BDA", "NEA", "R-201"),
+                  L(13, "SPCC", "PPS", "R-201"),
+                  S(15, 2, "lecture", "ILOC", "-")
+                ],
+                4: [
+                  L(10, "DL3-BDA", "NEA", "R-201"),
+                  L(11, "DL4-NLP", "DHA", "R-201"),
+                  L(12, "ML", "PAJ", "R-201"),
+                  P2(14, "lab", "BDA LAB", "MEM", "R-101 A", "B1"),
+                  P2(14, "lab", "NLP LAB", "DHA", "S-207", "B2"),
+                  P2(14, "lab", "ML-LAB", "PAJ", "S-110", "B3"),
+                  S(16, 1, "other", "Project A", "-", "R-201")
+                ],
+                5: [
+                  L(10, "ML", "PAJ", "R-201"),
+                  L(11, "SPCC", "PPS", "R-201"),
+                  L(12, "DL4-NLP", "DHA", "R-201"),
+                  L(14, "DL3-BDA", "NEA", "R-201"),
+                  L(15, "ILOC-PE", "Dr.Padmakshan", "P-401"),
+                  S(16, 1, "other", "Project A", "-", "R-201")
+                ]
+              },
+              sat13: [L(10, "SPCC", "PPS", "R-201"), S(11, 2, "lecture", "DL3-BDA", "NEA", "R-201")],
+              sat24: [L(10, "ML", "PAJ", "R-201"), S(11, 2, "lecture", "DL4-NLP", "DHA", "R-201")]
+            },
+            C: {
+              year: "TY",
+              stream: "CSS",
+              room: "R-202",
+              batches: ["C1", "C2", "C3", "C4"],
+              weekdays: {
+                1: [
+                  L(10, "DLOC-EHCL", "KSC", "R-202"),
+                  L(11, "DLOC-NCS", "KSSB", "R-202"),
+                  L(12, "ML", "AVP", "R-202"),
+                  L(14, "SPCC", "PPS", "R-202"),
+                  S(15, 2, "lecture", "ILOC-PE", "Dr.Padmakshan", "P-401")
+                ],
+                2: [
+                  L(10, "ILOC", "-"),
+                  L(11, "SPCC", "PPS", "R-202"),
+                  P2(12, "lab", "SPCC-LAB", "PPS", "S-207", "C1"),
+                  P2(12, "lab", "EHCL LAB", "KSC", "S-103 A", "C2"),
+                  P2(12, "lab", "ML-LAB", "PAJ", "S-110", "C3"),
+                  P2(12, "lab", "NCS LAB", "KSSB", "S-103 B", "C4"),
+                  S(15, 2, "other", "Project A", "-", "R-202")
+                ],
+                3: [
+                  P2(10, "lab", "ML-LAB", "AVP", "S-206", "C1"),
+                  P2(10, "lab", "NCS LAB", "KSSB", "S-103 B", "C2"),
+                  P2(10, "lab", "SPCC-LAB", "PPS", "R-101 A", "C3"),
+                  P2(10, "lab", "EHCL LAB", "KSC", "S-103 A", "C4"),
+                  L(12, "DLOC-EHCL", "KSC", "R-202"),
+                  L(13, "DLOC-NCS", "KSSB", "R-202"),
+                  S(15, 2, "lecture", "ILOC", "-")
+                ],
+                4: [
+                  L(10, "DLOC-NCS", "KSSB", "R-202"),
+                  L(11, "SPCC", "PPS", "R-202"),
+                  L(12, "ML", "AVP", "R-202"),
+                  P2(14, "lab", "NCS LAB", "KSSB", "S-103 B", "C1"),
+                  P2(14, "lab", "ML-LAB", "AVP", "S-205", "C2"),
+                  P2(14, "lab", "EHCL LAB", "KSC", "S-103 A", "C3"),
+                  P2(14, "lab", "SPCC-LAB", "PPS", "S-208", "C4"),
+                  S(16, 1, "other", "Project A", "-", "R-202")
+                ],
+                5: [
+                  L(10, "ML", "AVP", "R-202"),
+                  L(11, "DLOC-EHCL", "KSC", "R-202"),
+                  P2(12, "lab", "EHCL LAB", "KSC", "S-103 A", "C1"),
+                  P2(12, "lab", "SPCC-LAB", "PPS", "S-207", "C2"),
+                  P2(12, "lab", "NCS LAB", "KSSB", "S-103 B", "C3"),
+                  P2(12, "lab", "ML-LAB", "PAJ", "S-205", "C4"),
+                  L(15, "ILOC-PE", "Dr.Padmakshan", "P-401"),
+                  S(16, 1, "other", "Project A", "-", "R-202")
+                ]
+              },
+              sat13: [S(10, 2, "lecture", "DLOC-EHCL", "KSC", "R-202"), L(12, "SPCC", "PPS", "R-202")],
+              sat24: [S(10, 2, "lecture", "DLOC-NCS", "KSSB", "R-202"), L(12, "ML", "AVP", "R-202")]
+            }
+          }
         }
       }
     }
