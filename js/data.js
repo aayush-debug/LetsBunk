@@ -551,6 +551,13 @@
               sat24: [S(10, 2, "lecture", "DLOC-NCS", "KSSB", "R-202"), L(12, "ML", "AVP", "R-202")]
             }
           }
+        },
+        IT: {
+          year: "TY",
+          label: "IT",
+          shortLabel: "IT",
+          start: "2026-12-07",
+          divisions: {}
         }
       }
     }

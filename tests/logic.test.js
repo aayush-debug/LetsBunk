@@ -861,7 +861,7 @@ test("BRANCHES structured timetable data and saturdayOccurrence helper", () => {
   assert.deepEqual(getYearList(), ["SY", "TY"]);
   assert.deepEqual(getBranchList(), ["Computers", "IT"]);
   assert.deepEqual(getBranchList("SY"), ["Computers", "IT"]);
-  assert.deepEqual(getBranchList("TY"), ["Computers"]);
+  assert.deepEqual(getBranchList("TY"), ["Computers", "IT"]);
   assert.deepEqual(getDivisionsForBranch("Computers"), ["A", "B", "C"]);
   assert.deepEqual(getDivisionsForBranch("SY", "Computers"), ["A", "B", "C"]);
   assert.deepEqual(getDivisionsForBranch("IT"), ["A", "B"]);
@@ -1071,11 +1071,15 @@ test("year-specific calendars, Year > Branch > Division > Batch > Weekday tree, 
   // TIMETABLES structured as Year > Branch > Division > Batch > Weekday.
   assert.equal(TIMETABLES.SY.Computers.B.B2.weekdays[1][0].sub, "WP Lab");
   assert.equal(TIMETABLES.SY.IT.A.A1.weekdays[1][0].sub, "AM-IV TUT");
-  assert.deepEqual(Object.keys(TIMETABLES.TY), ["Computers"]);
+  assert.deepEqual(Object.keys(TIMETABLES.TY), ["Computers", "IT"]);
+  assert.deepEqual(getBranchList("TY"), ["Computers", "IT"]);
+  assert.equal(ACADEMIC_YEARS.TY.branches.IT.start, "2026-12-07");
 
   // SY circular overrides do not apply to TY.
   assert.equal(overrideFor("SY", "Computers", "B", "2026-12-10") !== null, true);
   assert.equal(overrideFor("TY", "Computers", "B", "2026-12-10"), null);
+  assert.equal(overrideFor("TY", "IT", "A", "2026-12-10"), null);
+  assert.equal(overrideFor("TY", "IT", "A", "2026-12-11"), null);
 
   // Existing pre-Year SY IT & SY Computers saved data migrate safely to year = "SY" without losing marks.
   const preYearIT = parseState(JSON.stringify({
@@ -1098,8 +1102,9 @@ test("year-specific calendars, Year > Branch > Division > Batch > Weekday tree, 
     "IT|B|B2|2026-12-14|12": "A"
   });
 
-  // Invalid year/branch combination (e.g. TY + IT) is rejected cleanly.
-  assert.equal(parseState(JSON.stringify({ v: 2, year: "TY", branch: "IT" })).ok, false);
+  // Valid year/branch structure (TY + IT) parses; invalid year/branch combinations are rejected cleanly.
+  assert.equal(parseState(JSON.stringify({ v: 2, year: "TY", branch: "IT" })).ok, true);
+  assert.equal(parseState(JSON.stringify({ v: 2, year: "TY", branch: "Civil" })).ok, false);
   assert.equal(parseState(JSON.stringify({ v: 2, year: "BE", branch: "Computers" })).ok, false);
 
   // markKey supports non-SY 6-part keys isolated from SY.
