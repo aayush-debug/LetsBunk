@@ -297,8 +297,10 @@
       rawSlots = (divData.weekdays && divData.weekdays[wd]) || [];
     }
 
+    const attendIloc = !opts || opts.attendIloc !== false;
     const matching = rawSlots.filter(slot =>
-      slot.batches === "all" || (batches.length > 0 && Array.isArray(slot.batches) && slot.batches.includes(batch))
+      (attendIloc || slot.sub !== "IL-OC") &&
+      (slot.batches === "all" || (batches.length > 0 && Array.isArray(slot.batches) && slot.batches.includes(batch)))
     );
     matching.sort((a, b) => a.start - b.start);
 
@@ -320,6 +322,21 @@
   }
 
   const blocksOn = getLecturesForDate;
+
+  function hasIlocSlot(year, branch, division) {
+    const branches = getBranchesObj(year);
+    const bCfg = branches && branches[branch];
+    const dCfg = bCfg && bCfg.divisions && bCfg.divisions[division];
+    if (!dCfg) return false;
+    const sampleBatch = dCfg.batches && dCfg.batches.length ? dCfg.batches[0] : null;
+    const sampleDates = ["2026-12-12", "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18", "2026-12-19"];
+    for (const d of sampleDates) {
+      if (getLecturesForDate(year, branch, division, sampleBatch, d, { attendIloc: true, useOverrides: false }).some(b => b.sub === "IL-OC")) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   const mk = (marks, b) => (marks && b && b.ids.length ? marks[b.ids[0]] : undefined);
 
@@ -461,21 +478,21 @@
 
   function pastDays(...args) {
     const ctx = resolveCtx(args);
-    let [today, asc] = ctx.rest;
+    let [today, asc, opts] = ctx.rest;
     if (today === undefined) today = nowInfo().today;
     const effStart = branchStartDate(ctx.year, ctx.branch, ctx.division);
     const effEnd = branchEndDate(ctx.year, ctx.branch, ctx.division);
     const a = [];
     for (let d = effStart; d <= today && (!effEnd || d <= effEnd); d = addDays(d, 1)) {
-      if (getLecturesForDate(ctx.year, ctx.branch, ctx.division, ctx.batch, d).length) a.push(d);
+      if (getLecturesForDate(ctx.year, ctx.branch, ctx.division, ctx.batch, d, opts).length) a.push(d);
     }
     return asc ? a : a.reverse();
   }
 
   function dayColor(...args) {
     const ctx = resolveCtx(args);
-    const [date, marks] = ctx.rest;
-    const blocks = getLecturesForDate(ctx.year, ctx.branch, ctx.division, ctx.batch, date);
+    const [date, marks, opts] = ctx.rest;
+    const blocks = getLecturesForDate(ctx.year, ctx.branch, ctx.division, ctx.batch, date, opts);
     if (!blocks.length) {
       const cal = getYearCalendar(ctx.year);
       const offMap = OFF_BY_YEAR[ctx.year] || OFF;
@@ -538,6 +555,7 @@
       branch: null,
       division: null,
       batch: null,
+      attendIloc: true,
       marks: {},
       welcomeDismissed: false,
       calMonth: null,
@@ -625,6 +643,7 @@
     if (rawBatch) st.batch = rawBatch;
 
     if (typeof raw.welcomeDismissed === "boolean") st.welcomeDismissed = raw.welcomeDismissed;
+    if (typeof raw.attendIloc === "boolean") st.attendIloc = raw.attendIloc;
     if (typeof raw["overrides-v2"] === "boolean") st["overrides-v2"] = raw["overrides-v2"];
     if (typeof raw.overrideNotice === "boolean") st.overrideNotice = raw.overrideNotice;
 
@@ -676,6 +695,7 @@
       branch: clean.branch,
       division: clean.division,
       batch: clean.batch,
+      attendIloc: clean.attendIloc,
       marks: clean.marks,
       welcomeDismissed: clean.welcomeDismissed,
       calMonth: clean.calMonth,
@@ -717,6 +737,9 @@
     const rawDiv = raw.division !== undefined ? raw.division : raw.div;
     if (rawDiv != null && (typeof rawDiv !== "string" || !yearBranches[checkBranch] || !yearBranches[checkBranch].divisions[rawDiv])) {
       return { ok: false, error: "invalid_division", raw: rawText };
+    }
+    if ("attendIloc" in raw && raw.attendIloc != null && typeof raw.attendIloc !== "boolean") {
+      return { ok: false, error: "invalid_attendIloc", raw: rawText };
     }
     const clean = migrateState(raw);
     if (raw.batch != null && clean.batch == null) {
@@ -833,7 +856,7 @@
 
   function applyBrush(...args) {
     const ctx = resolveCtx(args);
-    let [date, brush, marks, today, nowH] = ctx.rest;
+    let [date, brush, marks, today, nowH, opts] = ctx.rest;
     if (today === undefined || nowH === undefined) {
       const info = nowInfo();
       if (today === undefined) today = info.today;
@@ -844,9 +867,9 @@
       return { changed: false, blocked: "invalid", reason: "Invalid brush", marks: nextMarks, prev: {} };
     }
 
-    const blocks = getLecturesForDate(ctx.year, ctx.branch, ctx.division, ctx.batch, date);
+    const blocks = getLecturesForDate(ctx.year, ctx.branch, ctx.division, ctx.batch, date, opts);
     if (!blocks.length) {
-      const dc = dayColor(ctx.year, ctx.branch, ctx.division, ctx.batch, date, marks);
+      const dc = dayColor(ctx.year, ctx.branch, ctx.division, ctx.batch, date, marks, opts);
       return { changed: false, blocked: "off", reason: dc.reason || "No lectures", marks: nextMarks, prev: {} };
     }
     if (date > today) {
@@ -885,7 +908,7 @@
 
   function fillUnmarkedPast(...args) {
     const ctx = resolveCtx(args);
-    let [marks, today, nowH] = ctx.rest;
+    let [marks, today, nowH, opts] = ctx.rest;
     if (today === undefined || nowH === undefined) {
       const info = nowInfo();
       if (today === undefined) today = info.today;
@@ -898,7 +921,7 @@
     let count = 0;
 
     for (let d = effStart; d <= today && (!effEnd || d <= effEnd); d = addDays(d, 1)) {
-      for (const b of getLecturesForDate(ctx.year, ctx.branch, ctx.division, ctx.batch, d)) {
+      for (const b of getLecturesForDate(ctx.year, ctx.branch, ctx.division, ctx.batch, d, opts)) {
         if (!ended(b, today, nowH)) continue;
         for (const id of b.ids) {
           if (!nextMarks[id]) {
@@ -914,7 +937,7 @@
 
   function adjacentLectureDay(...args) {
     const ctx = resolveCtx(args);
-    const [date, dir] = ctx.rest;
+    const [date, dir, opts] = ctx.rest;
     const cal = getYearCalendar(ctx.year);
     const calEnd = cal.months && cal.months.length ? cal.months[cal.months.length - 1] + "-30" : "2027-04-30";
     const effStart = branchStartDate(ctx.year, ctx.branch, ctx.division);
@@ -923,7 +946,7 @@
     const step = dir < 0 ? -1 : 1;
     let d = addDays(date, step);
     while (d >= effStart && d <= maxEnd) {
-      if (getLecturesForDate(ctx.year, ctx.branch, ctx.division, ctx.batch, d).length > 0) return d;
+      if (getLecturesForDate(ctx.year, ctx.branch, ctx.division, ctx.batch, d, opts).length > 0) return d;
       d = addDays(d, step);
     }
     return null;
@@ -947,6 +970,7 @@
     markKey,
     getLecturesForDate,
     blocksOn,
+    hasIlocSlot,
     mk,
     ended,
     past,

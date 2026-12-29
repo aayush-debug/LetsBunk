@@ -19,6 +19,7 @@ const {
   markKey,
   getLecturesForDate,
   blocksOn,
+  hasIlocSlot,
   overrideFor,
   ended,
   computeSubjectMetrics,
@@ -339,6 +340,7 @@ test("localStorage mark keys migrate from B1|date|hour to B|B1|date|hour", () =>
     branch: "Computers",
     division: "B",
     batch: "B1",
+    attendIloc: true,
     marks: { "B|B1|2026-12-08|11": "P" },
     welcomeDismissed: false,
     calMonth: null,
@@ -1213,6 +1215,173 @@ test("TY Computers divisions A, B, C have exact batch labs, rooms, Saturday patt
   assert.equal(tyStats["ML-LAB"].att, 2); // 2026-12-18 ML-LAB (2h) marked P; 2026-12-11 ML-LAB (2h) unmarked -> missed
   assert.equal(tyStats["ML-LAB"].miss, 2);
   assert.equal(tyStats["ML-LAB"].held, 4);
+});
+
+test("TY IT Div A (A1-A4) & Div B (B1-B2): 27/24 Mon-Fri hrs, 3 Sat hrs, IL-OC toggle, Dec 7-12, and 5th Sat", () => {
+  assert.deepEqual(getDivisionsForBranch("TY", "IT"), ["A", "B"]);
+  assert.deepEqual(getBatchesForDivision("TY", "IT", "A"), ["A1", "A2", "A3", "A4"]);
+  assert.deepEqual(getBatchesForDivision("TY", "IT", "B"), ["B1", "B2"]);
+
+  assert.equal(hasIlocSlot("TY", "IT", "A"), true);
+  assert.equal(hasIlocSlot("TY", "IT", "B"), true);
+  assert.equal(hasIlocSlot("SY", "Computers", "B"), false);
+  assert.equal(hasIlocSlot("SY", "IT", "A"), false);
+  assert.equal(hasIlocSlot("TY", "Computers", "A"), false);
+
+  const expectedLabs = {
+    A: ["DL LAB", "DMBI LAB", "GAFS LAB", "ML-LAB"],
+    B: ["CS LAB", "DMBI LAB", "ML-LAB", "PT LAB"]
+  };
+
+  for (const div of ["A", "B"]) {
+    for (const batch of getBatchesForDivision("TY", "IT", div)) {
+      let commonHours = 0;
+      let batchHours = 0;
+      let projectHours = 0;
+      let ilocHours = 0;
+      const labs = [];
+
+      // Full normal week Mon 2026-12-14 to Fri 2026-12-18
+      for (let i = 0; i < 5; i++) {
+        const d = addDays("2026-12-14", i);
+        for (const b of getLecturesForDate("TY", "IT", div, batch, d)) {
+          assert.notEqual(b.sub, "BREAK");
+          assert.notEqual(b.sub, "Student Chapter Activity");
+          assert.ok(b.s >= 10, `TY/IT/${div}/${batch} must not include Tue 9-10 slot (got start=${b.s})`);
+          if (b.type === "lab" || b.type === "tutorial") {
+            assert.equal(b.h, 2, `TY/IT/${div}/${batch} ${b.sub} lab must be 2h`);
+            batchHours += b.h;
+            labs.push(b.sub);
+          } else if (b.sub === "Major Project I") {
+            projectHours += b.h;
+          } else if (b.sub === "IL-OC") {
+            ilocHours += b.h;
+          } else {
+            commonHours += b.h;
+          }
+        }
+      }
+
+      assert.equal(commonHours, 12, `TY/IT/${div}/${batch} expected 12 common lecture hrs, got ${commonHours}`);
+      assert.equal(batchHours, 8, `TY/IT/${div}/${batch} expected 8 batch lab hrs, got ${batchHours}`);
+      assert.equal(projectHours, 4, `TY/IT/${div}/${batch} expected 4 Major Project I hrs, got ${projectHours}`);
+      assert.equal(ilocHours, 3, `TY/IT/${div}/${batch} expected 3 IL-OC hrs, got ${ilocHours}`);
+      assert.equal(commonHours + batchHours + projectHours + ilocHours, 27);
+      assert.deepEqual(labs.slice().sort(), expectedLabs[div]);
+
+      // When IL-OC is turned off, Mon-Fri total drops from 27 to 24 and no IL-OC slots appear.
+      let offHours = 0;
+      for (let i = 0; i < 5; i++) {
+        const d = addDays("2026-12-14", i);
+        for (const b of getLecturesForDate("TY", "IT", div, batch, d, { attendIloc: false })) {
+          assert.notEqual(b.sub, "IL-OC");
+          offHours += b.h;
+        }
+      }
+      assert.equal(offHours, 24, `TY/IT/${div}/${batch} expected 24 Mon-Fri hrs without IL-OC, got ${offHours}`);
+
+      // Saturdays: 1st/3rd & 2nd/4th each have 3 counted hours; 5th Saturday has none with explicit reason.
+      const sat2 = getLecturesForDate("TY", "IT", div, batch, "2026-12-12"); // 2nd Sat
+      const sat3 = getLecturesForDate("TY", "IT", div, batch, "2026-12-19"); // 3rd Sat
+      const satJan2 = getLecturesForDate("TY", "IT", div, batch, "2027-01-09"); // 2nd Sat Jan
+      assert.equal(sat2.reduce((s, x) => s + x.h, 0), 3);
+      assert.equal(sat3.reduce((s, x) => s + x.h, 0), 3);
+      assert.equal(satJan2.reduce((s, x) => s + x.h, 0), 3);
+      assert.deepEqual(getLecturesForDate("TY", "IT", div, batch, "2027-01-30"), []);
+      assert.equal(
+        dayColor("TY", "IT", div, batch, "2027-01-30", {}).reason,
+        "5th Saturday (timetable doesn't specify lectures)"
+      );
+
+      // Week of Dec 7-12 works identically to the following week (no SY override interference).
+      for (let i = 0; i < 6; i++) {
+        const early = addDays("2026-12-07", i);
+        const nextWeek = addDays("2026-12-14", i);
+        if (i < 5) {
+          assert.deepEqual(
+            getLecturesForDate("TY", "IT", div, batch, early).map(x => [x.s, x.h, x.sub, x.fac, x.room]),
+            getLecturesForDate("TY", "IT", div, batch, nextWeek).map(x => [x.s, x.h, x.sub, x.fac, x.room])
+          );
+        } else {
+          // 2026-12-12 (2nd Sat) equals 2027-01-09 (2nd Sat)
+          assert.deepEqual(
+            getLecturesForDate("TY", "IT", div, batch, early).map(x => [x.s, x.h, x.sub, x.fac, x.room]),
+            satJan2.map(x => [x.s, x.h, x.sub, x.fac, x.room])
+          );
+        }
+      }
+    }
+  }
+
+  // Spot-check exact faculty codes, rooms, and 2h/1h blocks.
+  assert.deepEqual(
+    getLecturesForDate("TY", "IT", "A", "A2", "2026-12-09").map(b => [b.s, b.h, b.sub, b.fac, b.room]),
+    [
+      [10, 2, "ML-LAB", "SSM", "S-101B"],
+      [12, 1, "DMBI", "PPN", "P-401"],
+      [14, 1, "ML", "SSM", "P-401"],
+      [15, 2, "IL-OC", "-", null]
+    ]
+  );
+  assert.deepEqual(
+    getLecturesForDate("TY", "IT", "A", "A2", "2026-12-10").map(b => [b.s, b.h, b.sub, b.fac, b.room]),
+    [
+      [10, 1, "DL3-DL", "VPB", "P-401"],
+      [11, 1, "DLOC-GAFS", "DVK", "P-401"],
+      [12, 2, "GAFS LAB", "SGJ", "S-111"],
+      [15, 2, "Major Project I", "-", "P-401"]
+    ]
+  );
+  assert.deepEqual(
+    getLecturesForDate("TY", "IT", "A", "A4", "2026-12-11").map(b => [b.s, b.h, b.sub, b.fac, b.room]),
+    [
+      [10, 1, "ML", "SSM", "P-401"],
+      [11, 1, "DMBI", "PPN", "P-401"],
+      [12, 2, "ML-LAB", "SSM", "S-110"],
+      [15, 1, "DLOC-GAFS", "DVK", "P-302"]
+    ]
+  );
+  assert.deepEqual(
+    getLecturesForDate("TY", "IT", "B", "B1", "2026-12-07").map(b => [b.s, b.h, b.sub, b.fac, b.room]),
+    [
+      [11, 1, "ML", "DVK", "P-303"],
+      [12, 1, "DMBI", "LJP", "P-303"],
+      [14, 2, "ML-LAB", "DVK", "S-110"],
+      [16, 1, "Major Project I", "-", "R-302"]
+    ]
+  );
+  assert.deepEqual(
+    getLecturesForDate("TY", "IT", "B", "B2", "2026-12-19").map(b => [b.s, b.h, b.sub, b.fac, b.room]),
+    [
+      [10, 1, "DL3-PT", "RRT", "P-303"],
+      [11, 2, "CS", "SPG", "P-303"]
+    ]
+  );
+
+  // attendIloc state persistence, validation, and stats filtering.
+  const tyItMarks = {
+    [markKey("TY", "IT", "A", "A1", "2026-12-08", 10)]: "A", // Tue IL-OC
+    [markKey("TY", "IT", "A", "A1", "2026-12-08", 11)]: "P"  // Tue DMBI
+  };
+  const onStats = stats("TY", "IT", "A", "A1", tyItMarks, "2026-12-08", 12, { attendIloc: true });
+  const offStats = stats("TY", "IT", "A", "A1", tyItMarks, "2026-12-08", 12, { attendIloc: false });
+  assert.equal(onStats["IL-OC"].held, 1);
+  assert.equal(offStats["IL-OC"], undefined);
+  assert.equal(offStats.DMBI.att, 1);
+
+  const parsedOff = parseState(serializeState({
+    v: 2,
+    year: "TY",
+    branch: "IT",
+    division: "B",
+    batch: "B1",
+    attendIloc: false,
+    marks: tyItMarks,
+    savedAt: 15000
+  }));
+  assert.equal(parsedOff.ok, true);
+  assert.equal(parsedOff.state.attendIloc, false);
+  assert.equal(parseState(JSON.stringify({ v: 2, year: "TY", branch: "IT", attendIloc: "yes" })).ok, false);
 });
 
 console.log(`All ${passed} tests passed.`);

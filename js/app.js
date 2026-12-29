@@ -14,6 +14,7 @@
     getBatchesForDivision,
     markKey,
     getLecturesForDate,
+    hasIlocSlot,
     mk,
     ended,
     past,
@@ -197,6 +198,21 @@
     const yr = activeYear();
     const list = getBranchList(yr);
     return st.branch && list.includes(st.branch) ? st.branch : (list[0] || DEFAULT_BRANCH);
+  }
+
+  function schedOpts() {
+    return { attendIloc: st.attendIloc !== false };
+  }
+
+  function ilocToggleHTML(context) {
+    const on = st.attendIloc !== false;
+    return `<button type="button" class="iloc-row${context === "picker" ? " iloc-row-picker" : ""}" role="switch" aria-checked="${on}" data-toggle-iloc="1">
+      <span class="iloc-copy">
+        <span class="iloc-title">I attend an IL-OC</span>
+        <span class="iloc-sub mut">Turn off to exclude IL-OC (3 hrs/wk)</span>
+      </span>
+      <span class="iloc-switch${on ? " is-on" : ""}" aria-hidden="true"><span class="iloc-thumb"></span></span>
+    </button>`;
   }
 
   function isConfigured() {
@@ -460,6 +476,8 @@
 
   function subjHTML(S, phone, firstRun) {
     const sorted = Object.values(S).sort((a, b) => subjSortKey(a) - subjSortKey(b));
+    const showIlocToggle = hasIlocSlot(activeYear(), activeBranch(), st.division);
+    const ilocRow = showIlocToggle ? ilocToggleHTML("subjects") : "";
 
     if (phone) {
       const rows = sorted.map(s => {
@@ -511,7 +529,7 @@
 
       return `<section class="dash-subjects phone-subjects">
         <h2 class="section-heading">Subjects</h2>
-        <div class="panel list-panel">${rows}</div>
+        <div class="panel list-panel">${rows}${ilocRow}</div>
       </section>`;
     }
 
@@ -549,7 +567,7 @@
 
     return `<section class="dash-subjects">
       <h2 class="section-heading">Subjects, tightest first</h2>
-      <div class="panel list-panel">${rows}</div>
+      <div class="panel list-panel">${rows}${ilocRow}</div>
     </section>`;
   }
 
@@ -567,9 +585,10 @@
     for (let i = 0; i < offset; i++) cells += `<div></div>`;
     const yr = activeYear();
     const br = activeBranch();
+    const sOpts = schedOpts();
     for (let day = 1; day <= daysInMonth; day++) {
       const date = calMonth + "-" + pad(day);
-      const dc = dayColor(yr, br, st.division, st.batch, date, st.marks);
+      const dc = dayColor(yr, br, st.division, st.batch, date, st.marks, sOpts);
       const cls = `cal-day cal-${dc.color}${date === today ? " cal-today" : ""}${date === selectedDay && !quickMarkOn ? " cal-sel" : ""}`;
       const infoText = dc.reason || dc.color;
       const sym = calSymHTML(dc);
@@ -614,8 +633,9 @@
   function phoneTodayHTML(S, overallBelow75, firstRun) {
     const yr = activeYear();
     const br = activeBranch();
-    const blocks = getLecturesForDate(yr, br, st.division, st.batch, today);
-    const dc = dayColor(yr, br, st.division, st.batch, today, st.marks);
+    const sOpts = schedOpts();
+    const blocks = getLecturesForDate(yr, br, st.division, st.batch, today, sOpts);
+    const dc = dayColor(yr, br, st.division, st.batch, today, st.marks, sOpts);
     const body = !blocks.length
       ? `<div class="lec-empty">${dc.reason || "No lectures today"}</div>`
       : blocks.map(b => card(b, S, true, overallBelow75, firstRun)).join("");
@@ -634,11 +654,12 @@
   function next7DaysHTML(S, overallBelow75, phone, firstRun) {
     const yr = activeYear();
     const br = activeBranch();
+    const sOpts = schedOpts();
     let groups = "";
     for (let i = 0; i < 7; i++) {
       const date = addDays(today, i);
-      const bl = getLecturesForDate(yr, br, st.division, st.batch, date);
-      const dc = dayColor(yr, br, st.division, st.batch, date, st.marks);
+      const bl = getLecturesForDate(yr, br, st.division, st.batch, date, sOpts);
+      const dc = dayColor(yr, br, st.division, st.batch, date, st.marks, sOpts);
       const dayBody = !bl.length
         ? `<div class="lec-empty">${dc.reason || "No lectures"}</div>`
         : bl.map(b => card(b, S, false, overallBelow75, firstRun)).join("");
@@ -675,13 +696,14 @@
     if (!selectedDay) return "";
     const yr = activeYear();
     const br = activeBranch();
-    const blocks = getLecturesForDate(yr, br, st.division, st.batch, selectedDay);
-    const dc = dayColor(yr, br, st.division, st.batch, selectedDay, st.marks);
+    const sOpts = schedOpts();
+    const blocks = getLecturesForDate(yr, br, st.division, st.batch, selectedDay, sOpts);
+    const dc = dayColor(yr, br, st.division, st.batch, selectedDay, st.marks, sOpts);
     const isToday = selectedDay === today;
     const isOverridden = !!overrideFor(yr, br, st.division, selectedDay);
     const heading = `${label(selectedDay)}${isToday ? " (today)" : ""}`;
-    const prevLectureDay = phone ? adjacentLectureDay(yr, br, st.division, st.batch, selectedDay, -1) : null;
-    const nextLectureDay = phone ? adjacentLectureDay(yr, br, st.division, st.batch, selectedDay, 1) : null;
+    const prevLectureDay = phone ? adjacentLectureDay(yr, br, st.division, st.batch, selectedDay, -1, sOpts) : null;
+    const nextLectureDay = phone ? adjacentLectureDay(yr, br, st.division, st.batch, selectedDay, 1, sOpts) : null;
 
     let content = isOverridden
       ? `<p class="sheet-note">Revised schedule for this date (circular)</p>`
@@ -818,6 +840,7 @@
         <div class="seg seg-picker">${yearKeys.map(x => `<button type="button" class="${activeYr === x ? "on" : ""}" data-year="${x}">${x}</button>`).join("")}</div>
         ${branchKeys.length ? `<div class="picker-label">Branch</div><div class="seg seg-picker">${branchKeys.map(x => `<button type="button" class="${activeBr === x ? "on" : ""}" data-branch="${x}">${branchLabel(x)}</button>`).join("")}</div>` : ""}
         ${divKeys.length ? `<div class="picker-label">Division</div><div class="seg seg-picker">${divKeys.map(x => `<button type="button" class="${activeDiv === x ? "on" : ""}" data-div="${x}">${x}</button>`).join("")}</div>` : (activeYr && activeBr ? `<p class="mut" style="margin: 12px 0 0">Timetable for ${activeYr} ${branchLabel(activeBr)} hasn't been added yet.</p>` : "")}
+        ${activeYr && activeBr && activeDiv && hasIlocSlot(activeYr, activeBr, activeDiv) ? ilocToggleHTML("picker") : ""}
         ${batches.length ? `<div class="picker-label">Batch</div><div class="seg seg-picker">${batches.map(x => `<button type="button" class="${st.year === activeYr && st.branch === activeBr && st.division === activeDiv && st.batch === x ? "on" : ""}" data-b="${x}">${x}</button>`).join("")}</div>` : ""}
       </div>
     </div>`;
@@ -899,11 +922,12 @@
     if (configured) {
       const yr = activeYear();
       const br = activeBranch();
-      S = stats(yr, br, st.division, st.batch, st.marks, today, nowH);
+      const sOpts = schedOpts();
+      S = stats(yr, br, st.division, st.batch, st.marks, today, nowH, sOpts);
       ov = overallStats(S);
       firstRun = isFirstRun(yr, br, st.division, st.batch, st.marks);
       if (phone && (firstRun || confirmFillOpen)) {
-        fillPreview = fillUnmarkedPast(yr, br, st.division, st.batch, st.marks, today, nowH);
+        fillPreview = fillUnmarkedPast(yr, br, st.division, st.batch, st.marks, today, nowH, sOpts);
       }
 
       const exactPct = ov.held ? Math.min(100, (100 * ov.att) / ov.held).toFixed(2) : "0";
@@ -1015,7 +1039,7 @@
   }
 
   document.addEventListener("click", e => {
-    const t = e.target.closest("[data-open-picker],[data-close-picker],[data-year],[data-branch],[data-div],[data-b],[data-cancel-switch],[data-confirm-switch],[data-dismiss],[data-dismiss-override],[data-dismiss-corrupt],[data-dismiss-save-err],[data-cal-nav],[data-jump-today],[data-toggle-quick],[data-qm-brush],[data-qm-undo],[data-qm-done],[data-day],[data-close-sheet],[data-sheet-nav],[data-day-mark],[data-m],[data-toggle-sub],[data-toggle-next7],[data-open-fill-confirm],[data-close-confirm],[data-confirm-fill],[data-toast-undo]");
+    const t = e.target.closest("[data-open-picker],[data-close-picker],[data-year],[data-branch],[data-div],[data-b],[data-toggle-iloc],[data-cancel-switch],[data-confirm-switch],[data-dismiss],[data-dismiss-override],[data-dismiss-corrupt],[data-dismiss-save-err],[data-cal-nav],[data-jump-today],[data-toggle-quick],[data-qm-brush],[data-qm-undo],[data-qm-done],[data-day],[data-close-sheet],[data-sheet-nav],[data-day-mark],[data-m],[data-toggle-sub],[data-toggle-next7],[data-open-fill-confirm],[data-close-confirm],[data-confirm-fill],[data-toast-undo]");
     if (!t) return;
     e.preventDefault();
     const d = t.dataset;
@@ -1132,7 +1156,7 @@
       if (Date.now() - lastSwipeAt < 350) return;
       if (quickMarkOn && isPhone()) {
         tick();
-        const res = applyBrush(activeYear(), activeBranch(), st.division, st.batch, d.day, quickBrush, st.marks, today, nowH);
+        const res = applyBrush(activeYear(), activeBranch(), st.division, st.batch, d.day, quickBrush, st.marks, today, nowH, schedOpts());
         if (!res.changed) {
           showToast(res.reason || "No lectures", { duration: 2400 });
         } else {
@@ -1151,7 +1175,7 @@
     } else if (d.closeSheet) {
       closeModalUI();
     } else if (d.sheetNav && selectedDay) {
-      const nextDay = adjacentLectureDay(activeYear(), activeBranch(), st.division, st.batch, selectedDay, Number(d.sheetNav));
+      const nextDay = adjacentLectureDay(activeYear(), activeBranch(), st.division, st.batch, selectedDay, Number(d.sheetNav), schedOpts());
       if (nextDay) {
         selectedDay = nextDay;
         calMonth = clampMonth(nextDay.slice(0, 7));
@@ -1159,7 +1183,7 @@
       }
     } else if (d.dayMark && selectedDay) {
       tick();
-      for (const b of getLecturesForDate(activeYear(), activeBranch(), st.division, st.batch, selectedDay)) {
+      for (const b of getLecturesForDate(activeYear(), activeBranch(), st.division, st.batch, selectedDay, schedOpts())) {
         if (ended(b, today, nowH)) {
           b.ids.forEach(k => { st.marks[k] = d.dayMark; });
         }
@@ -1182,6 +1206,12 @@
       mutatedAfterBoot = true;
       shouldSave = true;
       isMarkAction = true;
+    } else if (d.toggleIloc) {
+      st.attendIloc = !(st.attendIloc !== false);
+      if (isConfigured()) {
+        mutatedAfterBoot = true;
+        shouldSave = true;
+      }
     } else if (d.toggleSub) {
       if (expandedSubs.has(d.toggleSub)) expandedSubs.delete(d.toggleSub);
       else expandedSubs.add(d.toggleSub);
@@ -1195,7 +1225,7 @@
       closeModalUI();
     } else if (d.confirmFill) {
       tick();
-      const res = fillUnmarkedPast(activeYear(), activeBranch(), st.division, st.batch, st.marks, today, nowH);
+      const res = fillUnmarkedPast(activeYear(), activeBranch(), st.division, st.batch, st.marks, today, nowH, schedOpts());
       closeModalUI();
       if (res.changed) {
         st.marks = res.marks;
@@ -1326,7 +1356,7 @@
       render();
       return;
     }
-    const crossed = isConfigured() && getLecturesForDate(activeYear(), activeBranch(), st.division, st.batch, today)
+    const crossed = isConfigured() && getLecturesForDate(activeYear(), activeBranch(), st.division, st.batch, today, schedOpts())
       .some(b => b.s + b.h > prevNowH && b.s + b.h <= nowH);
     if (crossed) render();
   }

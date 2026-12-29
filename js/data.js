@@ -557,7 +557,103 @@
           label: "IT",
           shortLabel: "IT",
           start: "2026-12-07",
-          divisions: {}
+          divisions: {
+            A: {
+              year: "TY",
+              room: "P-401",
+              batches: ["A1", "A2", "A3", "A4"],
+              weekdays: {
+                1: [
+                  P2(10, "lab", "ML-LAB", "SSM", "S-110", "A1"),
+                  P2(10, "lab", "DMBI LAB", "LJP", "S-107", "A2"),
+                  P2(10, "lab", "DL LAB", "VPB", "S-108", "A3"),
+                  P2(10, "lab", "GAFS LAB", "SPG", "S-111", "A4"),
+                  L(12, "ML", "SSM", "P-401"),
+                  L(13, "DL3-DL", "VPB", "P-401"),
+                  S(15, 2, "other", "Major Project I", "-", "P-303")
+                ],
+                2: [
+                  L(10, "IL-OC", "-"),
+                  L(11, "DMBI", "PPN", "P-401"),
+                  L(12, "DLOC-GAFS", "DVK", "P-401"),
+                  L(13, "DL3-DL", "VPB", "P-401")
+                ],
+                3: [
+                  P2(10, "lab", "GAFS LAB", "DVK", "S-111", "A1"),
+                  P2(10, "lab", "ML-LAB", "SSM", "S-101B", "A2"),
+                  P2(10, "lab", "DMBI LAB", "LJP", "S-107", "A3"),
+                  P2(10, "lab", "DL LAB", "VPB", "S-108", "A4"),
+                  L(12, "DMBI", "PPN", "P-401"),
+                  L(14, "ML", "SSM", "P-401"),
+                  S(15, 2, "lecture", "IL-OC", "-")
+                ],
+                4: [
+                  L(10, "DL3-DL", "VPB", "P-401"),
+                  L(11, "DLOC-GAFS", "DVK", "P-401"),
+                  P2(12, "lab", "DL LAB", "VPB", "S-108", "A1"),
+                  P2(12, "lab", "GAFS LAB", "SGJ", "S-111", "A2"),
+                  P2(12, "lab", "ML-LAB", "SSM", "S-110", "A3"),
+                  P2(12, "lab", "DMBI LAB", "LJP", "S-107", "A4"),
+                  S(15, 2, "other", "Major Project I", "-", "P-401")
+                ],
+                5: [
+                  L(10, "ML", "SSM", "P-401"),
+                  L(11, "DMBI", "PPN", "P-401"),
+                  P2(12, "lab", "DMBI LAB", "LJP", "S-107", "A1"),
+                  P2(12, "lab", "DL LAB", "VPB", "S-108", "A2"),
+                  P2(12, "lab", "GAFS LAB", "SPG", "S-111", "A3"),
+                  P2(12, "lab", "ML-LAB", "SSM", "S-110", "A4"),
+                  L(15, "DLOC-GAFS", "DVK", "P-302")
+                ]
+              },
+              sat13: [S(10, 2, "lecture", "DMBI", "PPN", "P-401"), L(12, "ML", "SSM", "P-401")],
+              sat24: [S(10, 2, "lecture", "DL3-DL", "VPB", "P-401"), L(12, "DLOC-GAFS", "DVK", "P-401")]
+            },
+            B: {
+              year: "TY",
+              room: "P-303",
+              batches: ["B1", "B2"],
+              weekdays: {
+                1: [
+                  L(11, "ML", "DVK", "P-303"),
+                  L(12, "DMBI", "LJP", "P-303"),
+                  P2(14, "lab", "ML-LAB", "DVK", "S-110", "B1"),
+                  P2(14, "lab", "CS LAB", "SPG", "S-101C", "B2"),
+                  S(16, 1, "other", "Major Project I", "-", "R-302")
+                ],
+                2: [
+                  L(10, "IL-OC", "-"),
+                  L(11, "CS", "SPG", "P-303"),
+                  L(12, "DMBI", "LJP", "P-303"),
+                  P2(14, "lab", "PT LAB", "RRT", "S-101B", "B1"),
+                  P2(14, "lab", "DMBI LAB", "LJP", "S-111", "B2"),
+                  S(16, 1, "other", "Major Project I", "-", "P-303")
+                ],
+                3: [
+                  L(10, "CS", "SPG", "P-303"),
+                  L(11, "DL3-PT", "RRT", "P-303"),
+                  P2(12, "lab", "CS LAB", "SPG", "S-101C", "B1"),
+                  P2(12, "lab", "ML-LAB", "DVK", "S-110", "B2"),
+                  S(15, 2, "lecture", "IL-OC", "-")
+                ],
+                4: [
+                  P2(10, "lab", "DMBI LAB", "LJP", "S-111", "B1"),
+                  P2(10, "lab", "PT LAB", "RRT", "S-101B", "B2"),
+                  L(12, "CS", "SPG", "P-303"),
+                  L(14, "DL3-PT", "RRT", "P-303"),
+                  L(15, "ML", "DVK", "P-303")
+                ],
+                5: [
+                  L(10, "ML", "DVK", "P-303"),
+                  L(11, "DMBI", "LJP", "P-303"),
+                  L(12, "DL3-PT", "RRT", "P-303"),
+                  S(14, 2, "other", "Major Project I", "-", "P-303")
+                ]
+              },
+              sat13: [L(10, "DL3-PT", "RRT", "P-303"), S(11, 2, "lecture", "CS", "SPG", "P-303")],
+              sat24: [L(10, "ML", "DVK", "P-303"), S(11, 2, "lecture", "DMBI", "LJP", "P-303")]
+            }
+          }
         }
       }
     }
