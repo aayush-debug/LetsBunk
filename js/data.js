@@ -9,7 +9,7 @@
 
   // Year-specific term calendars (term start, term end, display months, non-lecture dates).
   const EVEN_SEM_OFF_R = [
-    ["2026-12-25", "2026-12-31", "Christmas and winter break"],
+    ["2026-12-25", "2027-01-03", "Christmas and winter break"],
     ["2027-01-01", "2027-01-01", "New Year's Day"],
     ["2027-01-16", "2027-01-16", "IA-I"],
     ["2027-01-18", "2027-01-19", "IA-I"],

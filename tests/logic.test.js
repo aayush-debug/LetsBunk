@@ -60,11 +60,11 @@ test("calendar constants match 2026-12-07 to 2027-03-31 for divisions A, B, C", 
   assert.deepEqual(DIVS.C.batches, ["C1", "C2", "C3"]);
 });
 
-test("every division and batch has exactly 76 teaching days", () => {
+test("every division and batch has exactly 75 teaching days", () => {
   for (const [div, info] of Object.entries(DIVS)) {
     for (const batch of info.batches) {
       const days = pastDays(div, batch, LAST, true);
-      assert.equal(days.length, 76, `${div}/${batch} expected 76 teaching days, got ${days.length}`);
+      assert.equal(days.length, 75, `${div}/${batch} expected 75 teaching days, got ${days.length}`);
       assert.equal(days[0], "2026-12-07", `${div}/${batch} should start on 2026-12-07`);
       assert.equal(days[days.length - 1], "2027-03-31", `${div}/${batch} should end on 2027-03-31`);
       // Outside range, Sundays, IA days, and holidays return no blocks.
@@ -73,6 +73,9 @@ test("every division and batch has exactly 76 teaching days", () => {
       assert.deepEqual(blocksOn(div, batch, "2027-04-03"), []); // IA-II
       assert.deepEqual(blocksOn(div, batch, "2026-12-13"), []); // Sunday
       assert.deepEqual(blocksOn(div, batch, "2026-12-25"), []); // Christmas
+      assert.deepEqual(blocksOn(div, batch, "2027-01-02"), []); // Winter break extended through Jan 3
+      assert.deepEqual(blocksOn(div, batch, "2027-01-03"), []); // Sunday / Winter break end
+      assert.ok(blocksOn(div, batch, "2027-01-04").length > 0); // Classes resume Mon Jan 4
       assert.deepEqual(blocksOn(div, batch, "2027-01-18"), []); // IA-I
       assert.deepEqual(blocksOn(div, batch, "2027-01-26"), []); // Republic Day
       assert.deepEqual(blocksOn(div, batch, "2027-02-04"), []); // Alegria
@@ -134,11 +137,10 @@ test("every batch has exactly one OS Lab, DAA Lab, WP Lab and AM-IV Tuts block p
   }
 });
 
-test("Saturday 1/3 vs 2/4 pattern and Placement Activity total is 10 for every division and batch", () => {
+test("Saturday 1/3 vs 2/4 pattern and Placement Activity total is 9 for every division and batch", () => {
   const expectedDates = [
     "2026-12-12",
     "2026-12-19",
-    "2027-01-02",
     "2027-01-09",
     "2027-02-13",
     "2027-02-20",
@@ -148,10 +150,11 @@ test("Saturday 1/3 vs 2/4 pattern and Placement Activity total is 10 for every d
     "2027-03-27"
   ];
 
-  // 2026-12-12 is 2nd Saturday (SAT24); 2026-12-19 is 3rd Saturday (SAT13); 2027-01-02 is 1st Saturday (SAT13)
+  // 2026-12-12 is 2nd Saturday (SAT24); 2026-12-19 is 3rd Saturday (SAT13); 2027-01-02 is winter break
   assert.deepEqual(blocksOn("A", "A1", "2026-12-12").map(b => b.sub), ["Placement Activity", "CGVR", "WP"]);
   assert.deepEqual(blocksOn("A", "A1", "2026-12-19").map(b => b.sub), ["Placement Activity", "OS", "DAA"]);
-  assert.deepEqual(blocksOn("B", "B1", "2027-01-02").map(b => b.sub), ["Placement Activity", "DAA", "OS"]);
+  assert.deepEqual(blocksOn("B", "B1", "2026-12-19").map(b => b.sub), ["Placement Activity", "DAA", "OS"]);
+  assert.deepEqual(blocksOn("B", "B1", "2027-01-02"), []);
   assert.deepEqual(blocksOn("C", "C2", "2026-12-12").map(b => b.sub), ["Placement Activity", "WP", "CGVR"]);
 
   for (const [div, info] of Object.entries(DIVS)) {
@@ -164,7 +167,7 @@ test("Saturday 1/3 vs 2/4 pattern and Placement Activity total is 10 for every d
       }
       assert.deepEqual(dates, expectedDates, `${div}/${batch} Placement Activity dates mismatch`);
       const s = stats(div, batch, {}, "2026-12-06", 0);
-      assert.equal(s["Placement Activity"].total, 10, `${div}/${batch} Placement Activity total should be 10`);
+      assert.equal(s["Placement Activity"].total, 9, `${div}/${batch} Placement Activity total should be 9`);
       assert.equal(s["Placement Activity"].max, 2, `${div}/${batch} Placement Activity max misses should be 2`);
     }
   }
@@ -852,10 +855,10 @@ test("fillUnmarkedPast obeys 6 AM rule, never overwrites existing marks, and rep
   // Total up to 14:30 = 38 (Dec 7-15) + 4 (Dec 16 ended) - 4 (already marked) = 38 newly marked
   assert.equal(partialFill.count, 38);
 
-  // adjacentLectureDay skips Sundays and Christmas break cleanly
+  // adjacentLectureDay skips Sundays and Christmas/winter break (resuming Mon Jan 4)
   assert.equal(adjacentLectureDay("B", "B2", "2026-12-12", 1), "2026-12-14");
   assert.equal(adjacentLectureDay("B", "B2", "2026-12-14", -1), "2026-12-12");
-  assert.equal(adjacentLectureDay("B", "B2", "2026-12-24", 1), "2027-01-02");
+  assert.equal(adjacentLectureDay("B", "B2", "2026-12-24", 1), "2027-01-04");
 });
 
 test("BRANCHES structured timetable data and saturdayOccurrence helper", () => {
@@ -929,12 +932,12 @@ test("IT Div A and B have 23 Mon-Fri hours (17 common + 6 own batch), 3 Saturday
       assert.equal(commonHours + batchHours, 23, `IT/${div}/${batch} expected 23 Mon-Fri hours`);
       assert.deepEqual(batchSubjects.slice().sort(), ["AM-IV TUT", "CNS-LAB", "WP LAB"]);
 
-      // Saturdays: 1st/3rd vs 2nd/4th have 3 counted lectures (Placement Activity + 2 lectures), blank Sat afternoon.
+      // Saturdays: 1st/3rd vs 2nd/4th have 3 counted lectures (Placement Activity + 2 lectures); 2027-01-02 is winter break.
       const sat3 = getLecturesForDate("IT", div, batch, "2026-12-19"); // 3rd Sat
-      const sat1 = getLecturesForDate("IT", div, batch, "2027-01-02"); // 1st Sat
+      const satBreak = getLecturesForDate("IT", div, batch, "2027-01-02"); // Winter break
       const sat2 = getLecturesForDate("IT", div, batch, "2027-01-09"); // 2nd Sat
       assert.equal(sat3.reduce((s, x) => s + x.h, 0), 3);
-      assert.equal(sat1.reduce((s, x) => s + x.h, 0), 3);
+      assert.deepEqual(satBreak, []);
       assert.equal(sat2.reduce((s, x) => s + x.h, 0), 3);
       assert.equal(sat3[0].sub, "Placement Activity");
       assert.equal(sat2[0].sub, "Placement Activity");
@@ -1382,6 +1385,28 @@ test("TY IT Div A (A1-A4) & Div B (B1-B2): 27/24 Mon-Fri hrs, 3 Sat hrs, IL-OC t
   assert.equal(parsedOff.ok, true);
   assert.equal(parsedOff.state.attendIloc, false);
   assert.equal(parseState(JSON.stringify({ v: 2, year: "TY", branch: "IT", attendIloc: "yes" })).ok, false);
+});
+
+test("winter break ends Sunday 2027-01-03 and regular classes resume Monday 2027-01-04 for all years and branches", () => {
+  const profiles = [
+    ["SY", "Computers", "B", "B2"],
+    ["SY", "IT", "A", "A1"],
+    ["SY", "IT", "B", "B1"],
+    ["TY", "Computers", "A", "A1"],
+    ["TY", "IT", "A", "A1"],
+    ["TY", "IT", "B", "B1"]
+  ];
+  for (const [yr, br, div, batch] of profiles) {
+    assert.deepEqual(getLecturesForDate(yr, br, div, batch, "2026-12-31"), []);
+    assert.deepEqual(getLecturesForDate(yr, br, div, batch, "2027-01-01"), []);
+    assert.deepEqual(getLecturesForDate(yr, br, div, batch, "2027-01-02"), []);
+    assert.deepEqual(getLecturesForDate(yr, br, div, batch, "2027-01-03"), []);
+    assert.equal(dayColor(yr, br, div, batch, "2027-01-01", {}).reason, "New Year's Day");
+    assert.equal(dayColor(yr, br, div, batch, "2027-01-02", {}).reason, "Christmas and winter break");
+    assert.equal(dayColor(yr, br, div, batch, "2027-01-03", {}).reason, "Christmas and winter break");
+    assert.ok(getLecturesForDate(yr, br, div, batch, "2027-01-04").length > 0, `${yr}/${br}/${div}/${batch} must have classes on Mon Jan 4`);
+    assert.equal(dayColor(yr, br, div, batch, "2027-01-04", {}).color, "neutral");
+  }
 });
 
 console.log(`All ${passed} tests passed.`);
